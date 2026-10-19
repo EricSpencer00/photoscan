@@ -5,8 +5,11 @@ Both consumers use one block per metre but different frames:
 * loyola-timelapse: UTM 16N (EPSG:32616), origin E0/N0 from its DEM, +X east, +Z south.
 * EarthCraft: a world-local transverse Mercator frame (west/north/size in metres).
 
-Grid coordinates are always (east index, up index, south index) to match Minecraft
-X/Y/Z. Elevation is converted with ``y = floor(z + y_offset)``.
+Contract (stable; EarthCraft and loyola-timelapse rely on it):
+* cells are (x, y, z) = (east index from ``west``, up index, south index from ``north``),
+  matching Minecraft X/Y/Z; 2D rasters are indexed ``[z, x]``;
+* ``y = floor((elev + y_offset) / cell)`` with ``y_round='floor'`` (default, EarthCraft) or
+  ``round(...)`` with ``y_round='round'`` (loyola worldgen).
 """
 from __future__ import annotations
 

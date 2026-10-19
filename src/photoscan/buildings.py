@@ -374,6 +374,9 @@ def columns(grid: TargetGrid, fp: Footprints, rasters: dict, naip=None, spike_m=
     prod = {'roofY': Y(roof), 'baseY': Y(np.where(open_below, base, np.nan)), 'groundY': Y(gfill),
             'canopyY': Y(can), 'roof_block': roof_block, 'inferred': inferred, 'label': lab.astype(np.int32),
             'blocks': np.array(blocks)}
+    if 'nb' in rasters and np.isfinite(rasters['nb']).any():
+        # In-footprint non-ground returns per column, so callers can gate 'measured' on support.
+        prod['support'] = np.clip(np.nan_to_num(rasters['nb']), 0, 65535).astype(np.uint16)
     aux = {'roof': roof, 'observed': observed, 'spikes': spikes, 'ground_by_id': gb, 'gfill': gfill,
            'open_below': open_below}
     return prod, aux
@@ -438,30 +441,74 @@ def summarise(grid: TargetGrid, fp: Footprints, prod, aux, naip_years=None):
     return out
 
 
-def build_buildings(grid: TargetGrid, fp: Footprints, out_dir, ept='auto', naip_years=(), tile=256,
-                    spike_m=6.0, cache='~/.cache/photoscan/ept', log=print, rasters_override=None):
-    """End to end: LiDAR tiles (resumable) -> columns -> summaries -> files. Returns records."""
+def rasters_from_points(grid: TargetGrid, labels, enz, cls):
+    """Per-column LiDAR statistics from caller-supplied points (no network, no cache)."""
+    from .area import column_rasters
+    return column_rasters(np.asarray(enz, float), np.asarray(cls), grid, np.asarray(labels))
+
+
+def version():
+    """photoscan version + git commit of the installed source (if it is a checkout)."""
+    import subprocess
+    from . import __version__
+    sha = 'unknown'
+    try:
+        root = Path(__file__).resolve().parents[2]
+        sha = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                             timeout=10).stdout.strip() or 'unknown'
+        dirty = subprocess.run(['git', '-C', str(root), 'status', '--porcelain', '--untracked-files=no'],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+        if dirty and sha != 'unknown':
+            sha += '+dirty'
+    except Exception:
+        pass
+    return {'photoscan': __version__, 'git': sha}
+
+
+def build_buildings(grid: TargetGrid, fp: Footprints, out_dir, ept=None, points=None, naip_years=(), tile=256,
+                    spike_m=6.0, cache=None, max_bytes=None, admit=None, overwrite=False, log=print,
+                    rasters_override=None):
+    """End to end: LiDAR -> columns -> summaries -> files in ``out_dir`` (nothing written elsewhere).
+
+    LiDAR comes from one of:
+      * ``points=(enz, cls, manifest)``: caller-cropped, caller-admitted points; no network;
+      * ``ept=<project>|'auto'`` with an explicit ``cache`` directory (``max_bytes`` caps downloads,
+        ``admit(enz, cls) -> mask`` applies the caller's admission rules); tiles are resumable.
+    Refuses to overwrite an existing product unless ``overwrite``."""
     out = Path(out_dir)
+    if (out / 'rasters.npz').exists() and not overwrite:
+        raise FileExistsError(f'{out} already holds a product')
     out.mkdir(parents=True, exist_ok=True)
-    if ept == 'auto':
-        cands = [c for c in find_ept(grid) if c['covers']]
-        if not cands:
-            raise ValueError('No USGS EPT project fully covers this grid; pass ept=')
-        ept = cands[0]['name']
-        log(f'EPT: {ept}')
-    if rasters_override is None:
+    lidar_meta = {}
+    if rasters_override is not None:
+        rasters = rasters_override
+        lidar_meta = {'source': 'caller-supplied rasters'}
+    elif points is not None:
+        enz, cls, pmeta = points
+        rasters = rasters_from_points(grid, fp.label, enz, cls)
+        lidar_meta = {'source': 'caller-supplied points', 'points': int(len(enz)), 'caller_manifest': pmeta}
+    else:
+        if ept is None or cache is None:
+            raise ValueError('Pass points=(enz, cls, manifest), or ept= with an explicit cache= directory')
+        if ept == 'auto':
+            cands = [c for c in find_ept(grid, Path(cache) / 'resources.geojson') if c['covers']]
+            if not cands:
+                raise ValueError('No USGS EPT project fully covers this grid; pass ept=')
+            ept = cands[0]['name']
+            log(f'EPT: {ept}')
         tdir = out / 'tiles'
         tdir.mkdir(exist_ok=True)
         todo = tiles(grid, tile)
         for n, (i, j) in enumerate(todo):
             if not (tdir / f'tile-{i}-{j}.npz').exists():
-                run_tile(grid, i, j, tdir, labels=fp.label, cache=cache, size=tile, project=ept)
+                run_tile(grid, i, j, tdir, labels=fp.label, cache=cache, size=tile, project=ept,
+                         admit=admit, max_bytes=max_bytes)
                 log(f'tile {n + 1}/{len(todo)}')
         rasters, missing = assemble(grid, tdir, tile)
         if missing:
             raise RuntimeError(f'{len(missing)} tiles missing')
-    else:
-        rasters = rasters_override
+        lidar_meta = {'source': 'USGS EPT', 'ept_project': ept, 'admit_hook': admit is not None,
+                      'max_bytes': max_bytes}
     naip = {}
     for y in naip_years or ():
         from .naip import resample
@@ -475,8 +522,9 @@ def build_buildings(grid: TargetGrid, fp: Footprints, out_dir, ept='auto', naip_
     (out / 'buildings.json').write_text(json.dumps({'schema': SCHEMA, 'grid': grid.to_dict(),
                                                     'inferred_codes': INFERRED, 'buildings': recs}, indent=0))
     (out / 'manifest.json').write_text(json.dumps({
-        'schema': SCHEMA, 'grid': grid.to_dict(), 'footprints': fp.source, 'buildings': len(fp.records),
-        'ept_project': ept, 'naip': {y: d['source'] for y, d in naip.items()}, 'spike_m': spike_m,
+        'schema': SCHEMA, 'version': version(), 'grid': grid.to_dict(), 'footprints': fp.source,
+        'buildings': len(fp.records), 'lidar': lidar_meta,
+        'naip': {y: d['source'] for y, d in naip.items()}, 'spike_m': spike_m,
         'licences': ['USGS 3DEP LiDAR: public domain', 'USDA NAIP: public domain',
                      'OSM footprints (if used): ODbL, (c) OpenStreetMap contributors']}, indent=1, default=str))
     ok = [r for r in recs if r.get('status') == 'ok']
@@ -485,11 +533,23 @@ def build_buildings(grid: TargetGrid, fp: Footprints, out_dir, ept='auto', naip_
     return recs
 
 
-def read(out_dir):
-    """Load a photoscan-buildings-v1 product: (rasters dict, buildings list, manifest)."""
+GRID_KEYS = ('crs', 'west', 'north', 'width', 'depth', 'cell', 'y_offset', 'y_round')
+
+
+def read(out_dir, expect_grid: TargetGrid | None = None):
+    """Load a photoscan-buildings-v1 product: (rasters dict, buildings list, manifest).
+
+    With ``expect_grid`` the stored grid must match exactly (crs, origin, size, cell, Y rule);
+    a sidecar built for another grid is rejected."""
     out = Path(out_dir)
     r = np.load(out / 'rasters.npz')
     if str(r['schema']) != SCHEMA:
         raise ValueError(f'Unsupported schema {r["schema"]}')
+    if expect_grid is not None:
+        stored = json.loads((out / 'manifest.json').read_text())['grid']
+        want = expect_grid.to_dict()
+        bad = [k for k in GRID_KEYS if stored.get(k, 'floor' if k == 'y_round' else None) != want[k]]
+        if bad:
+            raise ValueError(f'Product grid differs from expected grid in {bad}')
     return ({k: r[k] for k in r.files}, json.loads((out / 'buildings.json').read_text())['buildings'],
             json.loads((out / 'manifest.json').read_text()))

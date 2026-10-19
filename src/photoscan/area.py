@@ -9,6 +9,7 @@ For every 1 m column of a TargetGrid this produces:
 * ``base``    lowest non-ground return inside a building label (eaves, overhangs, canopies)
 * ``roof``    as ``bld`` but excluding vegetation classes (trees overhanging roofs)
 * ``vegfrac`` fraction of in-building non-ground returns labelled vegetation
+* ``nb``      non-ground returns inside a footprint (support for 'measured')
 * ``ng``      ground returns per column (ground seen under an overhang/canopy)
 * ``canopy``  98th-percentile of vegetation classes 3-5 outside building labels
 * ``n``       returns per column
@@ -29,7 +30,7 @@ from .lidar import ept_crop, COOK_2017
 NOISE = (7, 18)
 VEG = (3, 4, 5)
 ALL_CLASSES = (1, 2, 3, 4, 5, 6, 9, 10, 11, 13, 14, 15, 17, 19, 20)
-FIELDS = ('ground', 'top', 'bld', 'roof', 'vegfrac', 'base', 'canopy', 'n', 'ng')
+FIELDS = ('ground', 'top', 'bld', 'roof', 'vegfrac', 'base', 'canopy', 'n', 'ng', 'nb')
 
 
 def tile_grid(grid: TargetGrid, i, j, size=256) -> TargetGrid:
@@ -76,6 +77,7 @@ def column_rasters(enz, cls, tg: TargetGrid, labels=None):
         'vegfrac': np.bincount(key[ng & inb], veg[ng & inb].astype(float), n) /
                    np.maximum(np.bincount(key[ng & inb], minlength=n), 1),
         'ng': np.bincount(key[g], minlength=n).astype(np.float64),
+        'nb': np.bincount(key[ng & inb], minlength=n).astype(np.float64),   # in-footprint non-ground support
         'base': _stat(key[ng & inb], z[ng & inb], n, 'min'),
         'canopy': _stat(key[veg & ~inb], z[veg & ~inb], n, 98),
         'n': np.bincount(key, minlength=n).astype(np.float64),
@@ -84,12 +86,13 @@ def column_rasters(enz, cls, tg: TargetGrid, labels=None):
 
 
 def run_tile(grid: TargetGrid, i, j, out_dir, labels=None, cache='~/.cache/photoscan/ept', size=256,
-             project=COOK_2017):
+             project=COOK_2017, admit=None, max_bytes=None):
     out = Path(out_dir) / f'tile-{i}-{j}.npz'
     if out.exists():
         return 'skip'
     tg = tile_grid(grid, i, j, size)
-    enz, cls, manifest = ept_crop(tg, Path(cache).expanduser(), project, classes=ALL_CLASSES)
+    enz, cls, manifest = ept_crop(tg, Path(cache).expanduser(), project, classes=ALL_CLASSES,
+                                  admit=admit, max_bytes=max_bytes)
     lab = None
     if labels is not None:   # labels indexed [z, x] (row = south index)
         lab = labels[j * size:j * size + tg.depth, i * size:i * size + tg.width]
@@ -113,5 +116,7 @@ def assemble(grid: TargetGrid, tile_dir, size=256):
         d = np.load(p)
         tg = tile_grid(grid, i, j, size)
         for k in FIELDS:
+            if k not in d.files:        # tiles cached before a field existed
+                continue
             full[k][j * size:j * size + tg.depth, i * size:i * size + tg.width] = d[k]
     return full, missing

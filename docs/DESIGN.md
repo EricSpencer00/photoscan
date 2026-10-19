@@ -59,7 +59,7 @@ photos + metadata ──► ingest (provenance, EXIF, date, licence)
 | Fusion, voxelisation, block colour | **Classical** (weighted TSDF, robust median in CIELAB, palette nearest neighbour) | Deterministic and testable. |
 
 Everything runs locally on the M1 Max (PyTorch MPS). Models are fetched once,
-their checksums are pinned, and they are cached on `/Volumes/LaCie`. No hosted
+their checksums are pinned, and they are cached on the internal disk (`~/.cache/photoscan` or a caller-supplied directory; the LaCie is retired). No hosted
 inference.
 
 ### 2.2 Semantic balancing
@@ -159,7 +159,7 @@ historical photo is likely 1–3 m and only good enough for massing and colour.
 2. **Granada photos**: Commons only, or will you take a calibrated phone walk-around
    (best possible input: 30–60 overlapping shots)?
 3. **COLMAP**: OK to `brew install colmap` (or use `pycolmap` wheels) and download
-   MASt3R / Depth Anything V2 / Mask2Former weights (~3 GB) to `/Volumes/LaCie`?
+   MASt3R / Depth Anything V2 / Mask2Former weights (~3 GB) to `/Volumes/LaCie`? (Superseded: the LaCie is retired; see section 6.)
 4. **Granada scope**: present-day only first, or also the 1991-era epoch the film needs?
 
 ## 6. Implementation notes (2026-10-18, after approval)

@@ -25,12 +25,25 @@ GROUND, BUILDING = 2, 6
 VEGETATION = (3, 4, 5)
 
 
-def _cached(url, path: Path, limit=128 * 2**20):
+class ByteBudget:
+    """Caller-supplied cap on bytes written into an EPT cache by one crop."""
+    def __init__(self, max_bytes):
+        self.max_bytes, self.used = max_bytes, 0
+
+    def take(self, n, what):
+        if self.max_bytes is not None and self.used + n > self.max_bytes:
+            raise ValueError(f'EPT cache byte cap {self.max_bytes} exceeded fetching {what}')
+        self.used += n
+
+
+def _cached(url, path: Path, limit=128 * 2**20, budget: 'ByteBudget | None' = None):
     if not path.exists():
         r = requests.get(url, timeout=120)
         r.raise_for_status()
         if len(r.content) > limit:
             raise ValueError(f'{url} exceeds {limit} bytes')
+        if budget is not None:
+            budget.take(len(r.content), url)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + '.part')
         tmp.write_bytes(r.content)
@@ -51,11 +64,19 @@ def overlaps(b, q):
     return not (b[3] < q[0] or b[0] > q[2] or b[4] < q[1] or b[1] > q[3])
 
 
-def ept_crop(grid: TargetGrid, cache, project=COOK_2017, classes=(1, 2, 6), max_nodes=1024, workers=4):
-    """Return (enz Nx3 in grid CRS, classification N, manifest dict) for the grid's footprint."""
-    cache = Path(cache) / project
+def ept_crop(grid: TargetGrid, cache, project=COOK_2017, classes=(1, 2, 6), max_nodes=1024, workers=4,
+             admit=None, max_bytes=None):
+    """Return (enz Nx3 in grid CRS, classification N, manifest dict) for the grid's footprint.
+
+    ``cache`` (required, caller-owned directory) holds EPT JSON/LAZ by project; ``max_bytes``
+    caps what this call may download into it. ``admit(enz, cls) -> bool mask`` lets the caller
+    apply its own admission rules after the class filter."""
+    if cache is None:
+        raise ValueError('ept_crop needs an explicit cache directory')
+    budget = ByteBudget(max_bytes)
+    cache = Path(cache).expanduser() / project
     base = EPT_BASE + project
-    meta = json.loads(_cached(base + '/ept.json', cache / 'ept.json').read_text())
+    meta = json.loads(_cached(base + '/ept.json', cache / 'ept.json', budget=budget).read_text())
     if meta['dataType'] != 'laszip' or meta['hierarchyType'] != 'json':
         raise ValueError('Only LAZ/JSON EPT is supported')
     native = meta['srs']['wkt']
@@ -70,7 +91,7 @@ def ept_crop(grid: TargetGrid, cache, project=COOK_2017, classes=(1, 2, 6), max_
         if key in seen or len(seen) > 4096:
             raise ValueError('EPT hierarchy loop or budget exceeded')
         seen.add(key)
-        table = json.loads(_cached(f'{base}/ept-hierarchy/{key}.json', cache / 'hierarchy' / f'{key}.json').read_text())
+        table = json.loads(_cached(f'{base}/ept-hierarchy/{key}.json', cache / 'hierarchy' / f'{key}.json', budget=budget).read_text())
         for addr, count in table.items():
             if not overlaps(node_bounds(meta['bounds'], addr), query):
                 continue
@@ -83,7 +104,7 @@ def ept_crop(grid: TargetGrid, cache, project=COOK_2017, classes=(1, 2, 6), max_
     walk('0-0-0-0')
 
     def fetch(key):
-        return key, _cached(f'{base}/ept-data/{key}.laz', cache / 'data' / f'{key}.laz')
+        return key, _cached(f'{base}/ept-data/{key}.laz', cache / 'data' / f'{key}.laz', budget=budget)
 
     pieces, labels, assets = [], [], []
     with ThreadPoolExecutor(workers) as pool:
@@ -100,7 +121,13 @@ def ept_crop(grid: TargetGrid, cache, project=COOK_2017, classes=(1, 2, 6), max_
             assets.append({'key': key, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'points': nodes[key]})
     enz = np.concatenate(pieces) if pieces else np.empty((0, 3))
     cls = np.concatenate(labels) if labels else np.empty(0, np.uint8)
+    admitted = None
+    if admit is not None and len(enz):
+        m = np.asarray(admit(enz, cls), bool)
+        admitted = int(m.sum())
+        enz, cls = enz[m], cls[m]
     manifest = {'source': base, 'grid': grid.to_dict(), 'classes': list(classes), 'points': len(enz),
+                'admit_hook': admit is not None, 'bytes_downloaded': budget.used,
                 'nodes': assets, 'downsampling': False,
                 'vertical': 'EPT Z as published (NAVD88 metres for this project)'}
     return enz, cls, manifest

@@ -396,3 +396,56 @@ def test_footprints_from_features_rasterises():
     fp = Footprints.from_features([sq(1002, 1990, 6), sq(1010, 1985, 4)], g, crs='EPSG:32616')
     assert (fp.label == 1).sum() == 36 and (fp.label == 2).sum() == 16 and len(fp.records) == 2
     assert fp.label[5, 3] == 1        # north edge 2000-1996 = row 4..9 of building 1
+
+
+def _toy_points():
+    """Two buildings on a 20x20 grid: a 6x6 flat roof at 150 and a 4x4 roof at 120, ground 100."""
+    rng = np.random.default_rng(0)
+    pts, cls = [], []
+    for x in range(20):
+        for z in range(20):
+            e, n = 0.5 + x, 19.5 - z
+            if 2 <= x < 8 and 2 <= z < 8:
+                h, c = 150.0, 6
+            elif 12 <= x < 16 and 12 <= z < 16:
+                h, c = 120.0, 6
+            else:
+                h, c = 100.0, 2
+            for _ in range(3):
+                pts.append((e + rng.uniform(-.4, .4), n + rng.uniform(-.4, .4), h)); cls.append(c)
+    return np.array(pts), np.array(cls)
+
+
+def test_build_buildings_from_points_offline(tmp_path):
+    from photoscan.buildings import Footprints, build_buildings, read
+    g = TargetGrid('EPSG:32616', 0.0, 20.0, 20, 20, y_offset=-36.0)        # floor rule, EarthCraft-style
+    lab = np.zeros((20, 20), np.int32); lab[2:8, 2:8] = 1; lab[12:16, 12:16] = 2
+    fp = Footprints.from_labels(lab, [{'id': 'a', 'props': {}}, {'id': 'b', 'props': {}}])
+    enz, cls = _toy_points()
+    recs = build_buildings(g, fp, tmp_path / 'p', points=(enz, cls, {'src': 'test'}), log=lambda m: None)
+    r, b, m = read(tmp_path / 'p', expect_grid=g)
+    assert r['roofY'][3, 3] == 114 and r['roofY'][13, 13] == 84 and r['groundY'][0, 0] == 64
+    assert r['support'][3, 3] == 3 and r['support'][0, 0] == 0 and r['support'].dtype == np.uint16
+    assert m['grid'] == g.to_dict() and m['lidar']['source'] == 'caller-supplied points'
+    assert 'git' in m['version'] and b[0]['height_m']['p95'] == 50.0 and b[0]['confidence'] > 0.9
+    with pytest.raises(FileExistsError):
+        build_buildings(g, fp, tmp_path / 'p', points=(enz, cls, {}), log=lambda m: None)
+    other = TargetGrid('EPSG:32616', 1.0, 20.0, 20, 20, y_offset=-36.0)
+    with pytest.raises(ValueError):
+        read(tmp_path / 'p', expect_grid=other)
+
+
+def test_build_buildings_requires_explicit_lidar_source(tmp_path):
+    from photoscan.buildings import Footprints, build_buildings
+    g = TargetGrid('EPSG:32616', 0.0, 20.0, 20, 20)
+    fp = Footprints.from_labels(np.zeros((20, 20), np.int32), [])
+    with pytest.raises(ValueError):
+        build_buildings(g, fp, tmp_path / 'q', ept='auto', log=lambda m: None)     # no cache given
+
+
+def test_byte_budget():
+    from photoscan.lidar import ByteBudget
+    b = ByteBudget(100); b.take(60, 'a')
+    with pytest.raises(ValueError):
+        b.take(50, 'b')
+    ByteBudget(None).take(10**12, 'unbounded')

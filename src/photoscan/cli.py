@@ -164,7 +164,7 @@ def cmd_lidar_buildings(a):
     else:
         raise SystemExit('--grid or --bbox required')
     if a.list_ept:
-        for r in find_ept(grid)[:10]:
+        for r in find_ept(grid, Path(a.cache).expanduser() / 'resources.geojson')[:10]:
             print(r)
         return
     out = Path(a.out)
@@ -176,7 +176,8 @@ def cmd_lidar_buildings(a):
         fp = Footprints.from_osm(grid, cache=out / 'osm.json')
     print(f'{len(fp.records)} footprints on a {grid.width}x{grid.depth} grid ({grid.crs})')
     build_buildings(grid, fp, out, ept=a.ept, naip_years=[int(y) for y in a.naip.split(',')] if a.naip else (),
-                    spike_m=a.spike_m)
+                    spike_m=a.spike_m, cache=Path(a.cache).expanduser(),
+                    max_bytes=int(a.max_gb * 2**30) if a.max_gb else None, overwrite=a.overwrite)
 
 
 def _utm_for(lon, lat):
@@ -231,6 +232,9 @@ def main(argv=None):
     p.add_argument('--list-ept', action='store_true', help='list EPT projects covering the grid and exit')
     p.add_argument('--naip', help='NAIP years for roof colour, e.g. 2023 or 2019,2023')
     p.add_argument('--spike-m', type=float, default=6.0)
+    p.add_argument('--cache', default='~/.cache/photoscan/ept', help='EPT cache directory (caller-owned)')
+    p.add_argument('--max-gb', type=float, help='cap on EPT bytes downloaded by this run')
+    p.add_argument('--overwrite', action='store_true')
     p.add_argument('--out', required=False, default='runs/lidar-buildings')
     p.set_defaults(fn=cmd_lidar_buildings)
     a = ap.parse_args(argv)
