@@ -319,7 +319,7 @@ def test_area_column_rasters_trees_vs_roofs():
 
 
 def test_fill_within_does_not_cross_buildings():
-    from photoscan.loyola_build import _fill_within
+    from photoscan.buildings import fill_within as _fill_within
     lab = np.array([[1, 1, 2, 2]])
     v = np.array([[10.0, np.nan, np.nan, 30.0]])
     out, filled = _fill_within(v, lab)
@@ -334,3 +334,65 @@ def test_building_colours_erode_edges():
     assert list(c[7][:3]) == [200, 50, 50] and c[7][3] == 9
     c = building_colours(rgb, np.ones((5, 5), bool), lab, None, erode=1)
     assert c[7] == (10, 200, 10, 1)
+
+
+def test_spikes_removed_but_edges_and_towers_kept():
+    from photoscan.buildings import remove_spikes
+    lab = np.zeros((12, 12), int); lab[2:10, 2:10] = 1
+    roof = np.where(lab > 0, 120.0, np.nan)
+    roof[5, 5] = 160.0                                  # crane / antenna: 1 cell, +40 m
+    roof[2:5, 7:10] = 135.0                             # a real 3x3 penthouse: kept (> max_cells)
+    out, sp = remove_spikes(roof, lab)
+    assert np.isnan(out[5, 5]) and sp.sum() == 1
+    assert out[3, 8] == 135.0 and out[2, 2] == 120.0     # edges and penthouse untouched
+    out, sp = remove_spikes(roof, lab, keep_ids=[1])     # tagged tower/spire: keep its spike
+    assert out[5, 5] == 160.0
+
+
+def test_tiers_and_roof_shapes():
+    from photoscan.buildings import find_tiers, roof_shape
+    rr, cc = np.mgrid[0:20, 0:20]
+    r, c = rr.ravel().astype(float), cc.ravel().astype(float)
+    stepped = np.where(c < 10, 230.0, 200.0)              # setback: two flat levels
+    t = find_tiers(stepped)
+    assert [round(x['elev']) for x in t] == [200, 230]
+    assert roof_shape(stepped, r, c, t) == 'stepped'
+    flat = np.full(400, 200.0)
+    assert roof_shape(flat, r, c, find_tiers(flat)) == 'flat'
+    gable = 200 + 6 - 0.6 * np.abs(r - 9.5)               # ridge along columns
+    assert roof_shape(gable, r, c, find_tiers(gable)) == 'pitched'
+    dome = 200 + 9 - 0.08 * ((r - 9.5) ** 2 + (c - 9.5) ** 2)
+    assert roof_shape(dome, r, c, find_tiers(dome)) == 'dome'
+
+
+def test_tag_height_units_and_levels():
+    from photoscan.buildings import tag_height
+    assert tag_height({'height': '30'}) == 30.0
+    assert abs(tag_height({'height': '100 ft'}) - 30.48) < 0.01
+    assert tag_height({'building:levels': '3'}) == 3 * 3.3 + 1
+    assert tag_height({}) is None
+
+
+def test_columns_gap_fill_and_tag_fallback():
+    from photoscan.buildings import Footprints, columns
+    g = TargetGrid('EPSG:32616', 0.0, 20.0, 20, 20, y_offset=0.0)
+    lab = np.zeros((20, 20), np.int32); lab[2:8, 2:8] = 1; lab[12:16, 12:16] = 2
+    nan = np.full((20, 20), np.nan, np.float32)
+    roof = nan.copy(); roof[2:8, 2:8] = 150.0; roof[4, 4] = np.nan          # one gap in building 1
+    r = {'roof': roof, 'bld': roof.copy(), 'ground': np.where(lab == 0, 100.0, np.nan).astype(np.float32),
+         'base': nan, 'canopy': nan, 'ng': np.zeros((20, 20)), 'vegfrac': np.zeros((20, 20))}
+    fp = Footprints.from_labels(lab, [{'id': 'a', 'props': {}}, {'id': 'b', 'props': {'building:levels': '2'}}])
+    prod, aux = columns(g, fp, r, log=lambda m: None)
+    assert prod['roofY'][4, 4] == 150 and prod['inferred'][4, 4] == 1 and prod['inferred'][3, 3] == 0
+    assert prod['inferred'][13, 13] == 2 and prod['roofY'][13, 13] == int(100 + 2 * 3.3 + 1)
+    assert prod['groundY'][0, 0] == 100 and prod['roofY'][0, 0] == -1
+
+
+def test_footprints_from_features_rasterises():
+    from photoscan.buildings import Footprints
+    g = TargetGrid('EPSG:32616', 1000.0, 2000.0, 20, 20)
+    sq = lambda x0, y0, s: {'type': 'Feature', 'properties': {'id': f'{x0}'}, 'geometry': {'type': 'Polygon',
+        'coordinates': [[[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s], [x0, y0]]]}}
+    fp = Footprints.from_features([sq(1002, 1990, 6), sq(1010, 1985, 4)], g, crs='EPSG:32616')
+    assert (fp.label == 1).sum() == 36 and (fp.label == 2).sum() == 16 and len(fp.records) == 2
+    assert fp.label[5, 3] == 1        # north edge 2000-1996 = row 4..9 of building 1

@@ -105,6 +105,74 @@ What this means: with LiDAR anchoring, photos recover a present-day building's s
 about **1.2 m median / 3 m p90** at 1 m voxel resolution. That's enough for massing and
 silhouette, not façade detail. Without LiDAR, Commons geotags give ~9 m errors.
 
+## LiDAR buildings library (`photoscan.buildings`, schema `photoscan-buildings-v1`)
+
+One implementation for any area, shared by EarthCraft and loyola-timelapse:
+
+```bash
+photoscan lidar-buildings --bbox=-87.6262,41.8962,-87.6226,41.8982 --naip 2023 --out runs/lb-water-tower
+photoscan lidar-buildings --grid grid.json --footprints buildings.geojson --ept auto --out DIR
+photoscan lidar-buildings --bbox=W,S,E,N --list-ept        # USGS EPT projects covering the area
+```
+
+```python
+from photoscan.grid import TargetGrid
+from photoscan.buildings import Footprints, build_buildings, read
+grid = TargetGrid(crs, west, north, width, depth, cell=1.0, y_offset=0.0, y_round='floor')  # any metric CRS/WKT
+fp = Footprints.from_geojson(path, grid)      # or Footprints.from_osm(grid), Footprints.from_labels(L, records)
+build_buildings(grid, fp, out_dir, ept='auto', naip_years=[2023])   # resumable tiles in out_dir/tiles
+rasters, buildings, manifest = read(out_dir)
+```
+
+**Inputs:**
+* Any metric grid: origin, cell size, Y offset, and floor or round.
+* Footprints from GeoJSON, OSM (Overpass) or an existing label raster.
+* Any USGS EPT project; `auto` picks the newest one that fully covers the grid.
+* Optional NAIP years for roof colour.
+
+**`rasters.npz`** (all arrays `[z, x]`, world Y as int16, -1 = none):
+
+| Key | Meaning |
+|---|---|
+| `roofY` | roof top per column |
+| `baseY` | underside where the column is open below |
+| `groundY` | ground per column |
+| `canopyY` | tree tops outside buildings |
+| `roof_block` | uint8 index into `blocks`; 255 = none |
+| `inferred` | 0 measured / 1 filled from the same building / 2 tags / 3 type default |
+| `label` | footprint index |
+| `schema` | format version |
+
+**`buildings.json`**, per footprint:
+* `height_m` (median, p95, max), `tiers` (roof levels and setbacks, with area fractions)
+* `roof_shape`: flat, pitched, dome, stepped or complex
+* `observed_fraction`, `spike_cells_removed`, `confidence`, `inferred` source
+* tag height and its difference from LiDAR, main roof block, roof RGB per NAIP year
+
+**`manifest.json`**: inputs and licences.
+
+**Rules** (classical and unit-tested):
+* **Roof:** 98th percentile of non-vegetation returns inside the footprint.
+* **Vegetation-labelled returns** count as roof only where NAIP isn't green, or where the
+  provider labelled more than 80% of a building as vegetation (the 2017 Cook survey's
+  Water Tower shaft).
+* **Spikes** (cranes, antennas, stray returns): whatever a 3×3 grey opening removes that sits
+  more than 6 m above the roof, unless the footprint is tagged tower/spire. Penthouses
+  3 m or wider survive.
+* **Gaps:** filled from the same building's measured columns. Footprints with no LiDAR get a
+  flat roof from `height`/`building:levels` tags, else a type default; both are flagged.
+* **Confidence:** observed fraction × spike penalty × footprint-size factor. It's 0.4 for
+  tag-derived roofs and 0.15 for type defaults.
+
+**Check against an independent survey:** around the Water Tower, roofY built from 2017 USGS
+LiDAR was compared with the 2022 ISGS survey over 185 building columns. Bias −0.58 blocks,
+MAE 1.43 blocks, 82% within one block.
+
+**Presets:**
+* `photoscan.loyola_build` is the loyola-timelapse preset. Its rasters format and Y
+  convention are unchanged; it adds `label` and `schema`, and `inferred` can now also be 2 or 3.
+* An EarthCraft adapter is being drafted in the EarthCraft session.
+
 ## Loyola area product: every building
 
 For loyola-timelapse (1 mile around Sheridan & Devon, worldgen's 3408×3232 grid at E0/N0),

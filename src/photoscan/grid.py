@@ -26,6 +26,7 @@ class TargetGrid:
     depth: int          # cells south
     cell: float = 1.0   # metres per cell
     y_offset: float = 0.0  # added to elevation before flooring to a Y index
+    y_round: str = 'floor'  # 'floor' (cell containing the elevation) or 'round' (loyola worldgen)
 
     def __post_init__(self):
         units = {a.unit_name for a in CRS.from_user_input(self.crs).axis_info}
@@ -33,6 +34,8 @@ class TargetGrid:
             raise ValueError(f'Grid CRS must be metric, got {units}')
         if self.cell <= 0 or self.width <= 0 or self.depth <= 0:
             raise ValueError('Positive grid size required')
+        if self.y_round not in ('floor', 'round'):
+            raise ValueError("y_round must be 'floor' or 'round'")
 
     @classmethod
     def around(cls, lat, lon, radius, crs='EPSG:32616', cell=1.0, y_offset=0.0):
@@ -63,9 +66,14 @@ class TargetGrid:
         if enz.ndim != 2 or enz.shape[1] != 3:
             raise ValueError('Nx3 east/north/elevation required')
         x = np.floor((enz[:, 0] - self.west) / self.cell)
-        y = np.floor((enz[:, 2] + self.y_offset) / self.cell)
+        y = self.elev_to_y(enz[:, 2])
         z = np.floor((self.north - enz[:, 1]) / self.cell)
         return np.column_stack((x, y, z)).astype(np.int32)
+
+    def elev_to_y(self, elev):
+        """Elevation -> world Y index (float array; NaN stays NaN)."""
+        v = (np.asarray(elev, float) + self.y_offset) / self.cell
+        return np.round(v) if self.y_round == 'round' else np.floor(v)
 
     def cell_centres(self, cells):
         """Inverse of to_cells: cell indices -> centre east/north/elevation."""

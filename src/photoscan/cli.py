@@ -5,6 +5,7 @@
   photoscan sfm      PHOTOS OUT [--features learned|sift]     # DISK+LightGlue -> COLMAP
   photoscan reconstruct --photos DIR --sfm DIR --lidar DIR --out DIR [--gps-only]
   photoscan reconstruct ... --subject LAT,LON                  # object-centric anchoring to one building
+  photoscan lidar-buildings --bbox W,S,E,N | --grid grid.json [--footprints f.geojson] [--naip 2023] --out DIR
   photoscan eval     --export DIR --ref POINTS.npz [--ref-crs FILE|EPSG] [--subject LAT,LON]
 """
 from __future__ import annotations
@@ -146,6 +147,43 @@ def cmd_eval(a):
     print(json.dumps(rep, indent=2, default=float))
 
 
+def cmd_lidar_buildings(a):
+    """LiDAR -> per-column building rasters + per-building summaries (photoscan-buildings-v1)."""
+    from .buildings import Footprints, build_buildings, find_ept
+    if a.grid:
+        grid = TargetGrid.from_json(a.grid)
+    elif a.bbox:
+        from pyproj import Transformer
+        w, s_, e, n = map(float, a.bbox.split(','))
+        crs = a.crs or _utm_for(( w + e) / 2, (s_ + n) / 2)
+        to = Transformer.from_crs(4326, crs, always_xy=True)
+        xs, ys = to.transform([w, e, w, e], [s_, s_, n, n])
+        west, north = np.floor(min(xs) / a.cell) * a.cell, np.ceil(max(ys) / a.cell) * a.cell
+        grid = TargetGrid(crs, float(west), float(north), int(np.ceil((max(xs) - west) / a.cell)),
+                          int(np.ceil((north - min(ys)) / a.cell)), a.cell, a.y_offset, a.y_round)
+    else:
+        raise SystemExit('--grid or --bbox required')
+    if a.list_ept:
+        for r in find_ept(grid)[:10]:
+            print(r)
+        return
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / 'grid.json').write_text(json.dumps(grid.to_dict(), indent=1))
+    if a.footprints:
+        fp = Footprints.from_geojson(a.footprints, grid, id_prop=a.id_prop)
+    else:
+        fp = Footprints.from_osm(grid, cache=out / 'osm.json')
+    print(f'{len(fp.records)} footprints on a {grid.width}x{grid.depth} grid ({grid.crs})')
+    build_buildings(grid, fp, out, ept=a.ept, naip_years=[int(y) for y in a.naip.split(',')] if a.naip else (),
+                    spike_m=a.spike_m)
+
+
+def _utm_for(lon, lat):
+    zone = int((lon + 180) // 6) + 1
+    return f'EPSG:{32600 + zone if lat >= 0 else 32700 + zone}'
+
+
 def _anchor_points_from(xyz, cls, grid):
     from .lidar import ground_raster, BUILDING
     ground = ground_raster(xyz, cls, grid)
@@ -182,6 +220,19 @@ def main(argv=None):
     p.add_argument('--ref-crs', help='CRS of the reference points (EPSG code or a WKT file); default: grid CRS')
     p.add_argument('--subject', help='LAT,LON: score only that OSM building')
     p.set_defaults(fn=cmd_eval)
+    p = sub.add_parser('lidar-buildings', help='LiDAR -> building rasters for any grid/footprints/EPT source')
+    p.add_argument('--bbox', help='W,S,E,N in lon/lat (grid built in UTM unless --crs)')
+    p.add_argument('--grid', help='grid.json: crs, west, north, width, depth, cell, y_offset, y_round')
+    p.add_argument('--crs'); p.add_argument('--cell', type=float, default=1.0)
+    p.add_argument('--y-offset', type=float, default=0.0); p.add_argument('--y-round', default='floor', choices=['floor', 'round'])
+    p.add_argument('--footprints', help='GeoJSON footprints (default: OSM buildings in the grid via Overpass)')
+    p.add_argument('--id-prop', default='id')
+    p.add_argument('--ept', default='auto', help="USGS EPT project name, or 'auto' (newest full cover)")
+    p.add_argument('--list-ept', action='store_true', help='list EPT projects covering the grid and exit')
+    p.add_argument('--naip', help='NAIP years for roof colour, e.g. 2023 or 2019,2023')
+    p.add_argument('--spike-m', type=float, default=6.0)
+    p.add_argument('--out', required=False, default='runs/lidar-buildings')
+    p.set_defaults(fn=cmd_lidar_buildings)
     a = ap.parse_args(argv)
     a.fn(a)
 

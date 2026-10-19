@@ -15,7 +15,7 @@ ROOT = Path('~/loyola-timelapse').expanduser()
 E0, N0 = 443669.4178853326, 4651389.905944628
 X, Z = 3408, 3232
 LAKE = 176.2
-GRID = TargetGrid('EPSG:32616', E0, N0, X, Z, 1.0, y_offset=64 - LAKE)
+GRID = TargetGrid('EPSG:32616', E0, N0, X, Z, 1.0, y_offset=64 - LAKE, y_round='round')
 
 
 def labels():
