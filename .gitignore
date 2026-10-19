@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+runs/
+*.laz
+*.npz
+!tests/data/*.npz
+.DS_Store
+._*

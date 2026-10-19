@@ -1,0 +1,288 @@
+import json
+
+import numpy as np
+import pytest
+
+from photoscan.blocks import quantise, srgb_to_lab
+from photoscan.camera import Camera, zbuffer_visible
+from photoscan.evaluate import evaluate, point_metrics, raster_metrics
+from photoscan.export import write, load
+from photoscan.fuse import Cls, Observations, fuse, carve
+from photoscan.grid import TargetGrid
+from photoscan.lidar import voxelize, top_raster, ground_raster, node_bounds
+from photoscan.provenance import PhotoRecord, PhotoSet, sha256
+from photoscan.register import Similarity, umeyama, scale_icp, global_register, rot_z, align_up
+
+GRID = TargetGrid('EPSG:32616', 1000.0, 2000.0, 64, 64)
+
+
+def box(cx=1032, cy=1968, w=10, d=8, h=25, step=0.25, z0=180.0):
+    """Points on the four walls and roof of a box building."""
+    xs, ys, zs = np.arange(-w / 2, w / 2, step), np.arange(-d / 2, d / 2, step), np.arange(0, h, step)
+    walls = []
+    for x in (-w / 2, w / 2):
+        Y, Z = np.meshgrid(ys, zs); walls.append(np.column_stack((np.full(Y.size, x), Y.ravel(), Z.ravel())))
+    for y in (-d / 2, d / 2):
+        X, Z = np.meshgrid(xs, zs); walls.append(np.column_stack((X.ravel(), np.full(X.size, y), Z.ravel())))
+    X, Y = np.meshgrid(xs, ys); walls.append(np.column_stack((X.ravel(), Y.ravel(), np.full(X.size, h))))
+    p = np.concatenate(walls)
+    return p + [cx, cy, z0]
+
+
+# --- grid -----------------------------------------------------------------
+
+def test_grid_roundtrip_and_axes():
+    p = np.array([[1000.5, 1999.5, 10.2], [1063.9, 1936.1, 0.0]])
+    c = GRID.to_cells(p)
+    assert c.tolist() == [[0, 10, 0], [63, 0, 63]]          # +x east, +z south
+    assert np.allclose(GRID.to_cells(GRID.cell_centres(c)), c)
+
+
+def test_grid_rejects_feet():
+    with pytest.raises(ValueError):
+        TargetGrid('EPSG:6455', 0, 0, 10, 10)                 # Illinois East, US survey feet
+
+
+def test_grid_around_snaps():
+    g = TargetGrid.around(42.0010, -87.6612, 50)
+    assert g.west == int(g.west) and g.width == 100
+
+
+# --- camera ---------------------------------------------------------------
+
+def test_camera_rejects_mirror():
+    with pytest.raises(ValueError):
+        Camera(np.eye(3), np.diag([1, 1, -1]), np.zeros(3), 10, 10)
+
+
+def test_camera_handedness_and_projection():
+    cam = Camera.look_at((0, -50, 1.7), (0, 0, 10), 1000, 1600, 1200)
+    uv, z = cam.project(np.array([[5, 0, 10], [0, 0, 20]]))
+    assert z[0] > 0
+    assert uv[0, 0] > 800              # east appears to the right when looking north
+    assert uv[1, 1] < uv[0, 1]         # higher points appear higher in the image (smaller v)
+    assert np.allclose(cam.up_vector(), [0, -0.16, 0.99], atol=0.05)  # pitched up: image-up leans back toward the viewer
+
+
+def test_backproject_inverts_project():
+    cam = Camera.look_at((3, -40, 2), (0, 0, 12), 900, 320, 240)
+    pts = np.array([[1, 0, 8], [-2, 1, 15]])
+    uv, z = cam.project(pts)
+    depth = np.full((240, 320), np.nan)
+    for (u, v), d in zip(uv, z):
+        depth[int(v), int(u)] = d
+    back, _ = cam.backproject(depth)
+    assert np.abs(np.sort(back, 0) - np.sort(pts, 0)).max() < 0.1
+
+
+def test_zbuffer_occlusion():
+    cam = Camera.look_at((0, -30, 0), (0, 0, 0), 500, 400, 400)
+    near, far = np.array([0, -5, 0.0]), np.array([0, 5, 0.0])
+    vis = zbuffer_visible(cam, np.array([near, far]))
+    assert vis.tolist() == [True, False]
+
+
+# --- registration ---------------------------------------------------------
+
+def test_umeyama_recovers_similarity():
+    rng = np.random.default_rng(0)
+    src = rng.normal(size=(200, 3))
+    T = Similarity(3.7, rot_z(0.8) @ align_up([0.1, 0.2, 1]), np.array([500, 4000, 180.0]))
+    est = umeyama(src, T(src))
+    assert abs(est.s - 3.7) < 1e-9 and np.allclose(est.R, T.R) and np.allclose(est.t, T.t)
+
+
+def test_scale_icp_from_perturbed_start():
+    ref = box()
+    src = (ref - ref.mean(0)) / 4.0          # unscaled 'SfM' copy
+    true = umeyama(src, ref)
+    init = Similarity(true.s * 1.15, rot_z(0.15) @ true.R, true.t + [2, -1.5, 1])
+    r = scale_icp(src, ref, init, trim=0.9)
+    assert abs(r.transform.s - 4.0) < 0.05 and r.rms < 0.1
+
+
+def test_global_register_without_gps():
+    rng = np.random.default_rng(1)
+    ref = box(w=14, d=6, h=30)
+    up = np.array([0.3, -0.2, 0.93]); up /= np.linalg.norm(up)
+    R = np.linalg.inv(align_up(up)) @ rot_z(2.1)
+    src = ((ref - ref.mean(0)) / 7.0) @ R.T + rng.normal(scale=0.005, size=ref.shape)
+    r = global_register(src, ref, up)
+    assert abs(r.transform.s - 7.0) < 0.2 and r.median < 0.2
+
+
+# --- fusion ---------------------------------------------------------------
+
+def _obs(enz, cls, photo=0, rgb=(200, 100, 50), grey=False, conf=1.0):
+    n = len(enz)
+    return Observations(np.asarray(enz, float), np.tile(np.array(rgb, np.uint8), (n, 1)), np.full(n, cls),
+                        np.full(n, conf), np.full(n, photo), np.full(n, grey))
+
+
+def test_fuse_ignores_transients_and_counts_views():
+    wall = [[1010.5, 1990.5, 5.5]] * 3
+    tree = [[1020.5, 1990.5, 5.5]] * 50
+    v = fuse(Observations.concat([_obs(wall, Cls.BUILDING, 0), _obs(wall, Cls.BUILDING, 1),
+                                  _obs(tree, Cls.VEGETATION, 2), _obs(tree, Cls.TRANSIENT, 3)]), GRID)
+    assert v.cells.tolist() == [[10, 5, 9]]
+    assert v.views[0] == 2 and v.support[0] == 6
+
+
+def test_greyscale_photos_never_set_hue():
+    p = [[1010.5, 1990.5, 5.5]]
+    v = fuse(_obs(p, Cls.BUILDING, 0, rgb=(120, 120, 120), grey=True), GRID)
+    assert not v.hue_known[0]
+    v = fuse(Observations.concat([_obs(p, Cls.BUILDING, 0, rgb=(120, 120, 120), grey=True),
+                                  _obs(p, Cls.BUILDING, 1, rgb=(150, 90, 70))]), GRID)
+    assert v.hue_known[0] and np.allclose(v.rgb[0], (150, 90, 70))
+
+
+def test_colour_is_robust_to_one_outlier_photo():
+    p = [[1010.5, 1990.5, 5.5]]
+    v = fuse(Observations.concat([_obs(p, Cls.BUILDING, i, rgb=(150, 90, 70)) for i in range(4)]
+                                 + [_obs(p, Cls.BUILDING, 9, rgb=(255, 255, 0))]), GRID)
+    assert np.allclose(v.rgb[0], (150, 90, 70))
+
+
+def test_carving_votes_against_seen_through_voxels():
+    cam = Camera.look_at((1032, 1900, 5), (1032, 2000, 5), 300, 200, 200)
+    v = fuse(_obs([[1032.5, 1950.5, 5.5]], Cls.BUILDING), GRID)
+    depth = np.full((200, 200), 80.0)        # camera saw a surface 80 m away, past the voxel at ~50 m
+    carve(v, [cam], [depth], weight=2.0)
+    assert v.confidence[0] < 0.5 and not v.select()[0]
+
+
+# --- blocks / lidar / evaluate / export -----------------------------------
+
+def test_quantise_brick_and_greyscale():
+    names, _ = quantise([[150, 97, 83], [236, 230, 223]])
+    assert names == ['minecraft:bricks', 'minecraft:quartz_block'] or names[0] == 'minecraft:bricks'
+    names, _ = quantise([[60, 60, 60]], greyscale=[True])
+    assert abs(srgb_to_lab([60, 60, 60])[0] - 25) < 5 and names[0]
+
+
+def test_voxelize_and_rasters():
+    pts = box(z0=0)
+    cells = voxelize(pts, GRID)
+    assert cells[:, 1].max() == 25
+    top = top_raster(pts, GRID)
+    assert np.nanmax(top) == pytest.approx(25.0)
+    g = ground_raster(np.array([[1001, 1999, 3.0]]), np.array([2]), GRID)
+    assert g[1, 1] == 3.0
+
+
+def test_node_bounds():
+    assert node_bounds([0, 0, 0, 8, 8, 8], '1-1-0-1') == [4, 0, 4, 8, 4, 8]
+
+
+def test_evaluate_identity_and_offset():
+    pts = box(z0=0)
+    rep = evaluate(pts, pts, GRID)
+    assert rep['points']['accuracy_median_m'] == 0 and rep['voxels_1m']['iou'] == 1
+    rep = evaluate(pts + [0, 0, 0.5], pts, GRID)
+    assert rep['roof_raster_1m']['bias_m'] == pytest.approx(0.5, abs=0.01)
+    assert raster_metrics(np.full((2, 2), np.nan), np.ones((2, 2))) == {'cells': 0}
+
+
+def test_export_roundtrip(tmp_path):
+    v = fuse(_obs([[1010.5, 1990.5, 5.5], [1011.5, 1990.5, 5.5]], Cls.BUILDING, rgb=(150, 97, 83)), GRID)
+    write(tmp_path / 'e', v, np.ones(2, bool), {'attribution': ['x']})
+    cells, names, man = load(tmp_path / 'e')
+    assert cells.shape == (2, 3) and man['voxels'] == 2 and names[0].startswith('minecraft:')
+    with pytest.raises(FileExistsError):
+        write(tmp_path / 'e', v, np.ones(2, bool), {})
+
+
+def test_photoset_checksum_and_epoch(tmp_path):
+    (tmp_path / 'a.jpg').write_bytes(b'abc')
+    rec = PhotoRecord('a', 'a.jpg', sha256(tmp_path / 'a.jpg'), date_from='1965', date_to='1970')
+    (tmp_path / 'photos.json').write_text(json.dumps([rec.__dict__]))
+    ps = PhotoSet(tmp_path).verify()
+    assert ps.select(('1960', '1966')) and not ps.select(('1990', '2000'))
+    (tmp_path / 'a.jpg').write_bytes(b'abd')
+    with pytest.raises(ValueError):
+        ps.verify()
+
+
+def test_scale_icp_does_not_collapse_onto_a_patch():
+    # A wide photo cloud where only part overlaps the LiDAR: free trimmed ICP would shrink it.
+    rng = np.random.default_rng(3)
+    ref = box(w=10, d=10, h=40)
+    extra = rng.uniform([-60, -60, 0], [60, 60, 40], size=(4000, 3)) + [1032, 1968, 180]
+    src = np.concatenate([ref, extra])
+    r = scale_icp(src, ref, Similarity(1.0, np.eye(3), np.zeros(3)), trim=0.7)
+    assert 0.67 <= r.transform.s <= 1.5
+
+
+def test_grouped_weighted_median():
+    from photoscan.fuse import grouped_weighted_median
+    g = np.array([0, 0, 0, 2, 2]); v = np.array([5., 1, 3, 7, 9]); w = np.array([1., 1, 1, 1, 3])
+    out = grouped_weighted_median(g, v, w, 3)
+    assert out[0] == 3 and np.isnan(out[1]) and out[2] == 9
+
+
+def test_local_search_recovers_geotag_offset():
+    from photoscan.register import local_search
+    ref = box(w=12, d=12, h=30)
+    src = ref - ref.mean(0)
+    true = Similarity(1.0, np.eye(3), ref.mean(0))
+    noisy = Similarity(1.0, rot_z(np.deg2rad(15)), true.t + [14, -9, 0])
+    T, score = local_search(src, ref, noisy)
+    r = scale_icp(src, ref, T, trim=0.9)
+    assert r.median < 0.2
+
+
+def test_estimate_up_ignores_pitch():
+    from photoscan.register import estimate_up
+    rng = np.random.default_rng(4)
+    cams = []
+    for _ in range(20):
+        c = rng.uniform(-50, 50, 3) * [1, 1, 0] + [0, 0, 1.6]
+        tgt = rng.uniform(-20, 20, 3) * [1, 1, 0] + [0, 0, rng.uniform(20, 120)]  # looking up at towers
+        cams.append(Camera.look_at(c, tgt, 800, 1000, 800))
+    R = rot_z(0.4) @ align_up([0.3, 0.1, 0.95]).T          # arbitrary SfM frame
+    framed = [Camera(c.K, c.R @ R.T, c.t, c.width, c.height) for c in cams]
+    up = estimate_up(framed)
+    assert np.degrees(np.arccos(np.clip(up @ (R @ [0, 0, 1]), -1, 1))) < 0.5
+    mean_up = np.mean([c.up_vector() for c in framed], 0)
+    assert np.degrees(np.arccos(mean_up @ (R @ [0, 0, 1]) / np.linalg.norm(mean_up))) > 5
+
+
+def test_axes_convergence_finds_subject():
+    from photoscan.register import axes_convergence
+    target = np.array([10.0, 20.0, 15.0])
+    cams = [Camera.look_at(target + [40 * np.cos(a), 40 * np.sin(a), -13], target, 800, 1000, 800)
+            for a in np.linspace(0, 2 * np.pi, 9)[:-1]]
+    assert np.allclose(axes_convergence(cams), target, atol=1e-6)
+
+
+def test_subject_register_recovers_scale_and_yaw():
+    from photoscan.register import subject_register
+    tower = box(cx=0, cy=0, w=6, d=6, h=40, step=0.5, z0=180)
+    base = box(cx=0, cy=0, w=16, d=10, h=12, step=0.5, z0=180)   # asymmetric base breaks 90 deg symmetry
+    dst = np.concatenate([tower, base])
+    R = rot_z(1.1) @ align_up([0.2, 0.1, 0.97]).T
+    src = ((dst - [0, 0, 180]) / 9.0) @ R.T
+    up = R @ [0, 0, 1]
+    centre = R @ np.array([0, 0, 2.0])
+    T, score, rep = subject_register(src, dst, up, centre, 180.0, 12.0, scales=np.geomspace(6, 14, 17))
+    assert abs(T.s - 9.0) < 0.6 and score < 0.6
+
+
+def test_subject_points_keep_misclassified_shaft(tmp_path):
+    from shapely.geometry import box as sbox
+    from photoscan.footprints import subject_points
+    fp = sbox(1010, 1990, 1016, 1996)
+    enz = np.array([[1013, 1993, 220.0], [1013, 1993, 180.0], [1030, 1993, 200.0], [1013, 1993, 300.0]])
+    cls = np.array([5, 2, 5, 7])      # shaft labelled vegetation, ground, tree outside, noise
+    out = subject_points(enz, cls, fp)
+    assert out.tolist() == [[1013, 1993, 220.0]]
+
+
+def test_subject_points_survive_missing_ground_under_roof():
+    from shapely.geometry import box as sbox
+    from photoscan.footprints import subject_points
+    ground = np.full((GRID.depth, GRID.width), np.nan)      # no ground returns under the building
+    out = subject_points(np.array([[1013, 1993, 220.0]]), np.array([6]), sbox(1010, 1990, 1016, 1996),
+                         ground=ground, grid=GRID)
+    assert len(out) == 1
