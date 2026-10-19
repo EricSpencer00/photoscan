@@ -105,6 +105,53 @@ What this means: with LiDAR anchoring, photos recover a present-day building's s
 about **1.2 m median / 3 m p90** at 1 m voxel resolution. That's enough for massing and
 silhouette, not façade detail. Without LiDAR, Commons geotags give ~9 m errors.
 
+## Loyola area product: every building
+
+For loyola-timelapse (1 mile around Sheridan & Devon, worldgen's 3408×3232 grid at E0/N0),
+`runs/loyola-product/` holds geometry and colour for **all 8,440 worldgen footprints**:
+
+| File | Content |
+|---|---|
+| `rasters.npz` | `[z, x]` arrays in world Y: `roofY` (LiDAR roof per column), `baseY` (underside where open below: canopies, carports), `roof_block` (NAIP 2023 colour per 1 m cell → block index in `blocks`), `inferred` (roof filled from neighbours), `canopyY` (tree tops), `groundY` |
+| `buildings.json` | per id: LiDAR height (median/p95/max), roof shape (flat/pitched/stepped), main roof block, roof RGB for each NAIP year 2011–2023, open-below cells, LiDAR-minus-OSM height |
+| `facades.npz` | photo-coloured wall voxels `x, y, z, block, window, views, bid` |
+| `photo_report.json` | per photo group: status, anchor residuals, holdout, attribution |
+
+Load with `photoscan.loyola.read_product(dir)`. Build: `scripts/loyola_lidar_tiles.py`
+(resumable, one 256 m tile per run), `naip.resample`, `scripts/loyola_build.py`,
+`scripts/loyola_photos.py` (plan / next), `scripts/loyola_merge.py`.
+
+How it's built:
+- **Roofs:** 2017 USGS LiDAR at full density, all classes. Vegetation-labelled returns count
+  as roof only where NAIP isn't green (NDVI), which recovers misclassified masonry without
+  putting trees on roofs.
+- **Ground:** median of a 1–4 m ring around each footprint.
+- **Coverage:** 8,408/8,440 buildings have LiDAR, median 99% of each footprint directly observed.
+- **Heights vs worldgen:** LiDAR p95 height minus worldgen's OSM-derived `h` has median
+  +1.0 m, but 29% of buildings differ by more than 5 m. Towers come out 10–25 m lower than
+  OSM `height`. Examples: Malibu East 126 m (OSM 150 m), Granada Centre 55.6 m.
+
+Photos: 403 open-licence Commons photos inside the grid, grouped by the building named in
+the title (18 groups) or by geotag (16 groups):
+
+| Outcome | Groups |
+|---|---|
+| Anchored and used | 1 (Mundelein Center: 34 photos registered; accuracy 0.95 m median against LiDAR + footprint walls; coverage of camera-facing walls 1.31 m; 6,006 wall voxels coloured on 7 buildings) |
+| Anchored on fewer than 8 images, so discarded | 1 |
+| Rejected by the gate (accuracy < 1.5 m, coverage < 2.5 m) | 18 |
+| SfM failed (too few overlapping photos) | 13 |
+| No anchor candidate | 1 |
+
+The lower-half → upper-half holdout fails for Mundelein (10.8 m). Anchoring on only the
+lower 7 storeys of a façade-only view is not stable, so treat its 0.95 m as a fit
+residual, not an independent accuracy.
+
+**Per era:**
+- Roof colour per NAIP year (2011–2023) is in `buildings.json`.
+- Geometry is present-day (2017 LiDAR) only.
+- Demolished buildings: no open-licence dated photos placed any of them, so worldgen's own
+  footprint/event model still applies to them.
+
 ## Use from the two projects
 
 ```python
@@ -147,7 +194,7 @@ EarthCraft's AGENTS.md.
 
 ## Limits
 
-* **Granada Center: no result.** Commons has no usable photos of it. 35 geotagged
+* **Granada Center:** LiDAR/NAIP geometry and colour are in the Loyola product (55.6 m); no photo reconstruction. Commons has no usable photos of it. 35 geotagged
   photos within 300 m register only 3 (a gymnasium set). The 2017 LiDAR is fetched and the
   pipeline runs, but it needs a walk-around capture: 30–60 overlapping phone photos, every
   façade, level horizon.

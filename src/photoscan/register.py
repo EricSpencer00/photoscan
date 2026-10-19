@@ -299,3 +299,55 @@ def subject_register(src, dst, up, centre_src, ground_z, scale0, scales=None, ya
                 T = Similarity(s, R @ Rup, t - s * R @ Rup @ centre_src)
                 best = (score, T, {'scale': float(s), 'yaw_deg': float(np.degrees(yaw))})
     return best[1], float(best[0]), best[2]
+
+
+def facing_coverage(cams_world, faces, normals, photo_pts, cap=3.0, max_range=150.0, min_cos=0.3):
+    """Mean truncated distance from reference wall faces that face at least one camera to the
+    nearest photo point. Faces nobody could see (back walls, roofs) don't count against photos."""
+    v = cams_world[None, :, :] - faces[:, None, :]                      # F x C x 3
+    d = np.linalg.norm(v, axis=2)
+    cos = (v * normals[:, None, :]).sum(2) / np.maximum(d, 1e-9)
+    seen = ((cos > min_cos) & (d < max_range)).any(1)
+    if seen.sum() < 20:
+        return cap, int(seen.sum())
+    c, _ = cKDTree(photo_pts).query(faces[seen], distance_upper_bound=cap, workers=-1)
+    return float(np.minimum(c, cap).mean()), int(seen.sum())
+
+
+def subject_register_walls(src, cams_src, ref, faces, normals, up, centre_src, ground_z, s_lo, s_hi,
+                           yaw_step=5.0, cap=3.0, keep=0.7, top=20, seed=0):
+    """Object-centric registration for a building seen from the street.
+
+    Reference = subject LiDAR + synthetic wall faces (footprint edges extruded to the LiDAR roof).
+    Stage 1 scores accuracy only (photo -> reference) over yaw and a bounded scale range.
+    Stage 2 re-scores the best ``top`` candidates adding coverage of *camera-facing* wall faces,
+    which forbids shrinking onto a patch without demanding roofs that photos cannot see."""
+    Rup = align_up(up)
+    lev = (src - centre_src) @ Rup.T
+    rad = np.linalg.norm(lev[:, :2], axis=1)
+    lev = lev[rad <= np.quantile(rad, keep)]
+    camlev = (cams_src - centre_src) @ Rup.T
+    allref = np.concatenate([ref, faces])
+    tree = cKDTree(allref)
+    dst_c = np.r_[np.median(faces[:, :2], axis=0), ground_z]
+    rng = np.random.default_rng(seed)
+    sub = lev[rng.choice(len(lev), min(3000, len(lev)), replace=False)]
+    cand = []
+    for s in np.geomspace(s_lo, s_hi, 17):
+        for yaw in np.deg2rad(np.arange(0, 360, yaw_step)):
+            R = rot_z(yaw)
+            p = s * sub @ R.T
+            t = dst_c - np.r_[np.median(p[:, :2], axis=0), np.percentile(p[:, 2], 2)]
+            a, _ = tree.query(p + t, distance_upper_bound=cap, workers=-1)
+            cand.append((float(np.minimum(a, cap).mean()), s, yaw, t))
+    cand.sort(key=lambda c: c[0])
+    best = None
+    for acc, s, yaw, t in cand[:top]:
+        R = rot_z(yaw)
+        cov, nseen = facing_coverage(s * camlev @ R.T + t, faces, normals, s * sub @ R.T + t, cap)
+        score = (acc + cov) / 2
+        if best is None or score < best[0]:
+            T = Similarity(s, R @ Rup, t - s * R @ Rup @ centre_src)
+            best = (score, T, {'scale': float(s), 'yaw_deg': float(np.degrees(yaw)), 'accuracy_m': acc,
+                               'facing_coverage_m': cov, 'faces_facing': nseen})
+    return best[1], best[0], best[2]

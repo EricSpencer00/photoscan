@@ -27,13 +27,15 @@ DEPTH_MODEL = 'depth-anything/Depth-Anything-V2-Large-hf'
 ADE_MAP = [
     (('windowpane', 'window', 'door', 'glass'), Cls.WINDOW),
     (('roof', 'dome', 'tower', 'skyscraper', 'steeple'), Cls.ROOF),
-    (('building', 'house', 'wall', 'column', 'castle', 'church', 'balcony', 'awning', 'stairs', 'railing'), Cls.BUILDING),
-    (('road', 'sidewalk', 'floor', 'earth', 'ground', 'path', 'grass', 'field', 'sand', 'runway', 'step'), Cls.GROUND),
+    # ADE20K 'wall' is mostly interior walls (and garden walls); facades are 'building'.
+    (('ceiling', 'floor', 'bed', 'chair', 'table', 'cabinet', 'lamp', 'shelf', 'sofa', 'curtain', 'pew',
+      'chandelier', 'wall'), Cls.INTERIOR),
+    (('building', 'house', 'column', 'castle', 'church', 'balcony', 'awning', 'stairs', 'railing'), Cls.BUILDING),
+    (('road', 'sidewalk', 'earth', 'ground', 'path', 'grass', 'field', 'sand', 'runway', 'step'), Cls.GROUND),
     (('tree', 'plant', 'palm', 'flower', 'bush'), Cls.VEGETATION),
     (('car', 'person', 'bus', 'truck', 'van', 'bicycle', 'minibike', 'boat', 'animal', 'signboard', 'traffic',
       'streetlight', 'pole', 'flag', 'fence', 'bench', 'umbrella', 'tent', 'sculpture', 'fountain', 'poster'), Cls.TRANSIENT),
     (('sky', 'cloud'), Cls.SKY),
-    (('ceiling', 'bed', 'chair', 'table', 'cabinet', 'lamp', 'shelf', 'sofa', 'curtain'), Cls.INTERIOR),
 ]
 
 

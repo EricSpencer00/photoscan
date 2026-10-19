@@ -25,7 +25,8 @@ from .fuse import Cls, Observations, fuse, carve, view_weight
 from .grid import TargetGrid
 from .provenance import PhotoSet
 from .register import (Similarity, umeyama, scale_icp, global_register, align_up, local_search, symmetric_score,
-                       estimate_up, dsm_search, axes_convergence, subject_register)
+                       estimate_up, dsm_search, axes_convergence, subject_register,
+                       subject_register_walls)
 from .sfm import read_model
 
 GEOM_CLASSES = (Cls.BUILDING, Cls.WINDOW, Cls.ROOF)
@@ -112,6 +113,9 @@ def dense_observations(model_dir, photoset: PhotoSet, stride=4, log=print, max_i
         if img.size != (cam.width, cam.height):
             img = img.resize((cam.width, cam.height))
         cls, conf = neural.segment(img)
+        if (cls == Cls.INTERIOR).mean() > 0.10:
+            log(f'{name}: interior view ({(cls == Cls.INTERIOR).mean():.0%} interior pixels); skipped')
+            continue
         disp = neural.relative_depth(img)
         rgb = np.asarray(img)
         r = np.clip(xy[:, 1].astype(int), 0, cam.height - 1)
@@ -157,15 +161,20 @@ def _visible_reference(cams, T, ref, max_range=150.0):
 
 
 def anchor_subject(cams, pts, sparse_cls, errs, ref_enz, photoset, grid, subject_enu, radius, ground, log=print,
-                   subject_points=None):
+                   subject_points=None, walls=None):
+    """``walls`` = (face_points Nx3, normals Nx3) of the subject: switches to street-view
+    registration (see register.subject_register_walls)."""
     """Object-centric anchoring: the photo set is about one building at ``subject_enu`` (grid CRS)."""
     from scipy.spatial import cKDTree
     camlist = list(cams.values())
     up = estimate_up(camlist)
     centre = axes_convergence(camlist)
     T0, n_gps = _gps_init(cams, photoset, grid, up)
-    cells = grid.to_cells(np.array([[subject_enu[0], subject_enu[1], 0.0]]))[0]
-    gz = float(ground[np.clip(cells[2], 0, grid.depth - 1), np.clip(cells[0], 0, grid.width - 1)])
+    if np.isscalar(ground):
+        gz = float(ground)          # ground elevation of the subject given directly
+    else:
+        cells = grid.to_cells(np.array([[subject_enu[0], subject_enu[1], 0.0]]))[0]
+        gz = float(ground[np.clip(cells[2], 0, grid.depth - 1), np.clip(cells[0], 0, grid.width - 1)])
     sub = subject_points if subject_points is not None else \
         ref_enz[np.hypot(ref_enz[:, 0] - subject_enu[0], ref_enz[:, 1] - subject_enu[1]) <= radius]
     if len(sub) < 50:
@@ -175,11 +184,26 @@ def anchor_subject(cams, pts, sparse_cls, errs, ref_enz, photoset, grid, subject
     lev_h = np.subtract(*np.percentile((b - centre) @ up, [98, 2]))
     s_height = (np.percentile(sub[:, 2], 99) - gz) / max(lev_h, 1e-9)
     s0 = T0.s if T0 is not None else s_height
-    T, score, rep = subject_register(b, sub, up, centre, gz, s0, scales=s0 * np.geomspace(0.4, 2.5, 33))
+    if walls is not None:
+        priors = [s_height] + ([T0.s] if T0 is not None else [])
+        cam_c = np.array([c.centre for c in camlist])
+        T, score, rep = subject_register_walls(b, cam_c, sub, walls[0], walls[1], up, centre, gz,
+                                               min(priors) * 0.8, max(priors) * 1.25)
+        sub = np.concatenate([sub, walls[0]])
+    else:
+        T, score, rep = subject_register(b, sub, up, centre, gz, s0, scales=s0 * np.geomspace(0.4, 2.5, 33))
     gate = lambda it: max(0.5, 2.0 * 0.9 ** it)
     near = np.linalg.norm(T(b)[:, :2] - subject_enu[:2], axis=1) <= radius * 1.5
     r = scale_icp(b[near], sub, T, trim=0.8, max_dist=gate, scale_bounds=(0.9, 1.1))
-    a, _ = cKDTree(sub).query(r.transform(b[near])); c, _ = cKDTree(r.transform(b[near])).query(sub)
+    a, _ = cKDTree(sub).query(r.transform(b[near]))
+    if walls is not None:
+        cw = r.transform(cam_c)
+        v = cw[None] - walls[0][:, None]
+        dd = np.linalg.norm(v, axis=2)
+        seen = (((v * walls[1][:, None]).sum(2) / np.maximum(dd, 1e-9) > 0.3) & (dd < 150)).any(1)
+        c, _ = cKDTree(r.transform(b[near])).query(walls[0][seen] if seen.sum() >= 20 else walls[0])
+    else:
+        c, _ = cKDTree(r.transform(b[near])).query(sub)
     log(f'anchor (subject): scale {r.transform.s:.4f} (prior {s0:.3f} from {"geotags" if T0 is not None else "height"}), '
         f'search {rep}, symmetric {score:.2f} m; ICP accuracy med {np.median(a):.2f} m, coverage med {np.median(c):.2f} m')
     return r.transform, {'method': 'object-centric: axes convergence + symmetric chamfer search vs subject LiDAR + ICP',

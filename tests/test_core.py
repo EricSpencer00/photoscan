@@ -286,3 +286,51 @@ def test_subject_points_survive_missing_ground_under_roof():
     out = subject_points(np.array([[1013, 1993, 220.0]]), np.array([6]), sbox(1010, 1990, 1016, 1996),
                          ground=ground, grid=GRID)
     assert len(out) == 1
+
+
+def test_wall_faces_exposed_sides_only():
+    from photoscan.facade import wall_faces, face_points
+    lab = np.zeros((6, 8), int)
+    lab[2:4, 1:3] = 1          # 2x2 building
+    lab[2:4, 3:5] = 2          # touching neighbour: shared wall is hidden
+    roofY = np.where(lab > 0, 70, -1)
+    f = wall_faces(lab, roofY, {1: 65, 2: 65})
+    assert set(f['y']) == {66, 67, 68, 69, 70}
+    b1 = f['bid'] == 1
+    assert not ((f['nx'] == 1) & b1).any()              # east side of 1 touches 2
+    assert ((f['nx'] == -1) & b1).sum() == 2 * 5         # west side: 2 cells x 5 levels
+    pts, nrm = face_points(f, GRID)
+    i = np.flatnonzero((f['nx'] == -1) & b1)[0]
+    assert pts[i, 0] == GRID.west + 1.0 and nrm[i].tolist() == [-1, 0, 0]
+
+
+def test_area_column_rasters_trees_vs_roofs():
+    from photoscan.area import column_rasters
+    tg = TargetGrid('EPSG:32616', 0.0, 10.0, 4, 2)
+    lab = np.array([[1, 1, 0, 0], [1, 1, 0, 0]])
+    enz = np.array([[0.5, 9.5, 100.0], [0.5, 9.5, 110.0], [0.5, 9.5, 115.0],   # roof 110 + tree 115 over it
+                    [2.5, 9.5, 100.0], [2.5, 9.5, 108.0],                       # ground + tree outside
+                    [3.5, 9.5, 300.0]])                                         # noise
+    cls = np.array([2, 6, 5, 2, 5, 7])
+    r = column_rasters(enz, cls, tg, lab)
+    assert r['roof'][0, 0] == 110 and r['vegfrac'][0, 0] == 0.5
+    assert r['canopy'][0, 2] == 108 and np.isnan(r['canopy'][0, 0]) and np.isnan(r['top'][0, 3])
+    assert r['ground'][0, 2] == 100 and r['ng'][0, 0] == 1
+
+
+def test_fill_within_does_not_cross_buildings():
+    from photoscan.loyola_build import _fill_within
+    lab = np.array([[1, 1, 2, 2]])
+    v = np.array([[10.0, np.nan, np.nan, 30.0]])
+    out, filled = _fill_within(v, lab)
+    assert out.tolist() == [[10.0, 10.0, 30.0, 30.0]] and filled.tolist() == [[False, True, True, False]]
+
+
+def test_building_colours_erode_edges():
+    from photoscan.naip import building_colours
+    lab = np.zeros((5, 5), int); lab[1:4, 1:4] = 7
+    rgb = np.zeros((5, 5, 3), np.uint8); rgb[lab == 7] = (200, 50, 50); rgb[2, 2] = (10, 200, 10)
+    c = building_colours(rgb, np.ones((5, 5), bool), lab, None, erode=0)
+    assert list(c[7][:3]) == [200, 50, 50] and c[7][3] == 9
+    c = building_colours(rgb, np.ones((5, 5), bool), lab, None, erode=1)
+    assert c[7] == (10, 200, 10, 1)
