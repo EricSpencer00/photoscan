@@ -35,7 +35,7 @@ SPLIT_Z = 200.0
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--runs', default='runs')
-ap.add_argument('--ref', default='/Users/eric/earthcraft/runs/water-tower-points-2022/points.npz')
+ap.add_argument('--ref', required=True, help='2022 ISGS Cook County LiDAR crop (.npz with xyz, classification)')
 ap.add_argument('--ref-crs', default='runs/water-tower-2022.crs.wkt')
 ap.add_argument('--out', default='runs/eval-water-tower.json')
 a = ap.parse_args()

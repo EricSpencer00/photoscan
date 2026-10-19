@@ -1,8 +1,8 @@
 # photoscan — design (draft for review)
 
 Turn photos (modern and dated historical) into **metric, grid-aligned 3D
-geometry plus colour samples** for voxel worlds. Shared by `~/earthcraft`
-(EarthCraft, Minecraft Chicago) and `~/loyola-timelapse` (Chunky film).
+geometry plus colour samples** for voxel worlds. Shared by EarthCraft
+(EarthCraft, Minecraft Chicago) and loyola-timelapse (Chunky film).
 Status: design only. Nothing is implemented until this is approved.
 
 ## 1. Principles carried over from EarthCraft
@@ -58,8 +58,8 @@ photos + metadata ──► ingest (provenance, EXIF, date, licence)
 | Registration to reference | **Classical** (RANSAC + ICP / scale-ICP on building points; footprint-edge alignment for 2D) | Small, inspectable, has residuals. |
 | Fusion, voxelisation, block colour | **Classical** (weighted TSDF, robust median in CIELAB, palette nearest neighbour) | Deterministic and testable. |
 
-Everything runs locally on the M1 Max (PyTorch MPS). Models are fetched once,
-their checksums are pinned, and they are cached on the internal disk (`~/.cache/photoscan` or a caller-supplied directory; the LaCie is retired). No hosted
+Everything runs locally (PyTorch MPS/CUDA/CPU). Models are fetched once,
+their checksums are pinned, and they are cached on the internal disk (`~/.cache/photoscan` or a caller-supplied directory). No hosted
 inference.
 
 ### 2.2 Semantic balancing
@@ -159,7 +159,7 @@ historical photo is likely 1–3 m and only good enough for massing and colour.
 2. **Granada photos**: Commons only, or will you take a calibrated phone walk-around
    (best possible input: 30–60 overlapping shots)?
 3. **COLMAP**: OK to `brew install colmap` (or use `pycolmap` wheels) and download
-   MASt3R / Depth Anything V2 / Mask2Former weights (~3 GB) to `/Volumes/LaCie`? (Superseded: the LaCie is retired; see section 6.)
+   MASt3R / Depth Anything V2 / Mask2Former weights (~3 GB)?
 4. **Granada scope**: present-day only first, or also the 1991-era epoch the film needs?
 
 ## 6. Implementation notes (2026-10-18, after approval)
@@ -169,8 +169,7 @@ pycolmap + weights OK; present-day Granada first.
 
 Deviations from the plan above, and why:
 
-* **Storage:** caches live in `~/.cache/photoscan`, not `/Volumes/LaCie`. EarthCraft's
-  AGENTS.md retires the LaCie and forbids writing to external drives.
+* **Storage:** caches live in `~/.cache/photoscan` (or a caller-supplied directory).
 * **Matching:** the pycolmap 4.2 macOS wheel has no ONNX, so COLMAP's ALIKED/LightGlue
   aborts. DISK + LightGlue run in kornia on MPS, and the matches are imported into
   COLMAP's database for RANSAC verification and BA.

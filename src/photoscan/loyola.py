@@ -5,13 +5,14 @@
 index ``static.json['blds']`` (id = index + 1).
 """
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 
 from .grid import TargetGrid
 
-ROOT = Path('~/loyola-timelapse').expanduser()
+ROOT = Path(os.environ.get('LOYOLA_ROOT', '~/loyola-timelapse')).expanduser()   # worldgen checkout
 E0, N0 = 443669.4178853326, 4651389.905944628
 X, Z = 3408, 3232
 LAKE = 176.2

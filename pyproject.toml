@@ -4,16 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "photoscan"
-version = "0.1.0"
+version = "0.2.0"
 description = "Photos to metric, grid-aligned voxel geometry and block colours, anchored to LiDAR"
 license = {text = "MIT"}
 requires-python = ">=3.10"
-dependencies = ["numpy", "scipy", "pyproj", "shapely", "laspy[lazrs]", "requests", "pillow"]
+dependencies = ["numpy", "scipy", "pyproj", "shapely", "laspy[lazrs]", "requests", "pillow", "rasterio"]
 
 [project.optional-dependencies]
-neural = ["torch", "transformers"]
+neural = ["torch", "transformers", "kornia"]
 sfm = ["pycolmap>=3.10", "opencv-python-headless"]
-dev = ["pytest"]
+dev = ["pytest", "matplotlib"]
 
 [project.scripts]
 photoscan = "photoscan.cli:main"

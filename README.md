@@ -3,8 +3,8 @@
 Turn photographs into **metric, grid-aligned voxels with Minecraft block colours**,
 anchored to airborne LiDAR. Shared by two projects:
 
-* `~/earthcraft`: Chicago in Minecraft (world-local transverse Mercator grid)
-* `~/loyola-timelapse`: Chunky-rendered film of Loyola's Lake Shore Campus (UTM 16N, EPSG:32616)
+* **EarthCraft**: Chicago in Minecraft (world-local transverse Mercator grid)
+* **loyola-timelapse**: Chunky-rendered film of Loyola's Lake Shore Campus (UTM 16N, EPSG:32616)
 
 Chunky renders blocks, not display-entity panels, so the output is block-level
 geometry plus one block ID per voxel. It is not a texture skin.
@@ -243,7 +243,7 @@ which `TargetGrid` accepts as WKT.
 ## Reproduce
 
 ```bash
-python3.11 -m venv .venv && .venv/bin/pip install -e '.[neural,sfm,dev]' kornia matplotlib
+python3.11 -m venv .venv && .venv/bin/pip install -e '.[neural,sfm,dev]'
 .venv/bin/photoscan photos --near 41.8972,-87.62443 --radius 150 --out runs/photos-water-tower
 .venv/bin/photoscan lidar  --near 41.8972,-87.62443 --radius 250 --out runs/lidar-water-tower-2017-all
 ls runs/photos-water-tower | grep -i "water.\?tower" | grep -v -i -E "place|pumping|station|hancock|ritz" > runs/tower-names.txt
@@ -251,14 +251,13 @@ ls runs/photos-water-tower | grep -i "water.\?tower" | grep -v -i -E "place|pump
 .venv/bin/python -m photoscan.sfm runs/photos-water-tower runs/sfm-tower --features learned --images $(cat runs/tower-names.txt)
 .venv/bin/photoscan reconstruct --photos runs/photos-water-tower --sfm runs/sfm-tower \
     --lidar runs/lidar-water-tower-2017-all --subject 41.8972,-87.62443 --out runs/export-tower
-.venv/bin/python scripts/eval_water_tower.py      # needs the 2022 crop; see --ref
+.venv/bin/python scripts/eval_water_tower.py --ref 2022-crop.npz --ref-crs crop.wkt
 .venv/bin/python -m pytest -q                      # 31 tests, no model weights needed
 ```
 
 `pycolmap` and `torch` must not be imported in one process on macOS (two OpenMP
 runtimes abort), so SfM runs as a subprocess. Weights (~2 GB) and the EPT cache live
-in `~/.cache/photoscan` (override with `PHOTOSCAN_CACHE`). The LaCie is retired per
-EarthCraft's AGENTS.md.
+in `~/.cache/photoscan` (override with `PHOTOSCAN_CACHE`).
 
 ## Limits
 
