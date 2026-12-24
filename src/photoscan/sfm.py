@@ -84,7 +84,8 @@ def _map(pycolmap, db, images, out, features, image_names):
     best.write_text(str(text))
     summary = {'features': features, 'models': len(recs), 'registered_images': best.num_reg_images(),
                'points3D': best.num_points3D(), 'mean_reprojection_error_px': best.compute_mean_reprojection_error(),
-               'images_input': len(image_names) if image_names else len(list(images.iterdir()))}
+               'images_input': len(image_names) if image_names else
+               sum(p.suffix.lower() in ('.jpg', '.jpeg', '.png') for p in images.iterdir())}
     (out / 'sfm.json').write_text(json.dumps(summary, indent=1))
     return summary
 

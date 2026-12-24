@@ -37,7 +37,7 @@ def tile_grid(grid: TargetGrid, i, j, size=256) -> TargetGrid:
     w = min(size, grid.width - i * size)
     d = min(size, grid.depth - j * size)
     return TargetGrid(grid.crs, grid.west + i * size * grid.cell, grid.north - j * size * grid.cell, w, d,
-                      grid.cell, grid.y_offset)
+                      grid.cell, grid.y_offset, grid.y_round)
 
 
 def tiles(grid: TargetGrid, size=256):

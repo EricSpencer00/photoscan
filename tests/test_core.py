@@ -269,6 +269,20 @@ def test_subject_register_recovers_scale_and_yaw():
     assert abs(T.s - 9.0) < 0.6 and score < 0.6
 
 
+def test_subject_register_nearly_square_building_without_the_foot_of_its_walls():
+    """Photos that miss the lowest 2 m used to leave the pose seated 3 m off."""
+    from photoscan.register import subject_register
+    dst = np.concatenate([box(cx=0, cy=0, w=16, d=14, h=8, step=0.5, z0=180),
+                          box(cx=1.5, cy=1, w=8, d=8, h=50, step=0.5, z0=180)])
+    dst = dst + np.random.default_rng(5).normal(scale=0.15, size=dst.shape)      # no lattice to lock onto
+    R = rot_z(0.7) @ align_up([0.2, 0.1, 0.97]).T
+    seen = dst[dst[:, 2] > 182]
+    src = ((seen - [0, 0, 180]) / 9.0) @ R.T
+    T, _, rep = subject_register(src, dst, R @ [0, 0, 1], R @ np.array([0.1, 0.1, 2.5]), 180.0, 10.0,
+                               scales=np.geomspace(7, 13, 11), yaw_step=10)
+    assert np.linalg.norm(T(src) - seen, axis=1).max() < 1.5 and abs(rep['yaw_deg'] - (360 - np.degrees(0.7))) < 1
+
+
 def test_subject_points_keep_misclassified_shaft(tmp_path):
     from shapely.geometry import box as sbox
     from photoscan.footprints import subject_points
@@ -371,6 +385,7 @@ def test_tag_height_units_and_levels():
     assert abs(tag_height({'height': '100 ft'}) - 30.48) < 0.01
     assert tag_height({'building:levels': '3'}) == 3 * 3.3 + 1
     assert tag_height({}) is None
+    assert abs(tag_height({'height': "82'"}) - 24.99) < 0.01 and tag_height({'height': '12m'}) == 12
 
 
 def test_columns_gap_fill_and_tag_fallback():

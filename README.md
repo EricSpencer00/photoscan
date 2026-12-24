@@ -13,6 +13,29 @@ Status: research prototype. One building (Chicago Water Tower) is reconstructed 
 scored against a held-out LiDAR survey. Granada Center is **not** reconstructed yet
 because Commons doesn't have the photos for it (see [Limits](#limits)).
 
+## Try it
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/photoscan demo --out runs/demo        # about 40 s, offline, no model weights
+.venv/bin/python -m pytest -q -n auto --dist loadgroup
+```
+
+![Demo: a rendered photo, LiDAR roof heights, and the reconstruction from the south and the east](docs/demo.png)
+
+The demo measures the Chicago Water Tower from a bundled USGS LiDAR crop, then takes photos through
+every remaining stage: provenance, depth fitting, anchoring, fusion, carving, block colours, export
+and evaluation. **Its photos are renders of the LiDAR building model in invented colours**, and the
+renderer stands in for the two neural networks. So it shows that the pipeline works and recovers a
+known answer; it says nothing about accuracy on real photos. For that, see the results below.
+
+| Demo check (seed 0) | Simulated SfM | `--sfm sift` (real COLMAP, needs `.[sfm]`) |
+|---|---|---|
+| Photos registered | 14 of 14 | 40 of 40 |
+| Largest anchor error | 0.34 m | not known: COLMAP picks its own frame |
+| Voxels within one block of the model | 100% | 100% |
+| Voxel IoU at 1 m | 0.63 | 0.64 |
+
 ## How it works
 
 ```
@@ -252,14 +275,33 @@ ls runs/photos-water-tower | grep -i "water.\?tower" | grep -v -i -E "place|pump
 .venv/bin/photoscan reconstruct --photos runs/photos-water-tower --sfm runs/sfm-tower \
     --lidar runs/lidar-water-tower-2017-all --subject 41.8972,-87.62443 --out runs/export-tower
 .venv/bin/python scripts/eval_water_tower.py --ref 2022-crop.npz --ref-crs crop.wkt
-.venv/bin/python -m pytest -q                      # 31 tests, no model weights needed
+.venv/bin/python -m pytest -q                      # no model weights needed
 ```
 
 `pycolmap` and `torch` must not be imported in one process on macOS (two OpenMP
 runtimes abort), so SfM runs as a subprocess. Weights (~2 GB) and the EPT cache live
 in `~/.cache/photoscan` (override with `PHOTOSCAN_CACHE`).
 
+## Handing a building to EarthCraft
+
+EarthCraft places blocks in a frame: a CRS, a west and north origin, and a vertical offset. Give that
+frame to the first step and every later cell is one of its blocks:
+
+```bash
+photoscan lidar --near LAT,LON --radius 40 --frame frame.json --project auto --out runs/lidar
+photoscan reconstruct ... --lidar runs/lidar --subject LAT,LON --out runs/export
+```
+
+`frame.json` holds `crs`, `west`, `north` and `vertical_offset_m`. The export (`photoscan-export-v1`)
+is the contract between the projects; photoscan does not write EarthCraft's own files.
+
 ## Limits
+
+* **Results above predate two fixes.** The Water Tower and Loyola figures were measured before
+  anchoring compared several headings and before ground pixels were left out of exports. They have
+  not been measured again.
+* **Nearly square buildings** fit a quarter-turn off almost as well when the LiDAR has few wall
+  returns. `reconstruct` records `heading_vs_geotags_deg` and warns above 45°.
 
 * **Granada Center:** LiDAR/NAIP geometry and colour are in the Loyola product (55.6 m); no photo reconstruction. Commons has no usable photos of it. 35 geotagged
   photos within 300 m register only 3 (a gymnasium set). The 2017 LiDAR is fetched and the

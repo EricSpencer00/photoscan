@@ -19,7 +19,8 @@ Y values are world Y from ``grid.elev_to_y``; int16 -1 = none)
 Per-column roof rules (all classical, see README "LiDAR buildings"):
 * roof = 98th percentile of non-vegetation, non-ground returns inside the footprint;
 * vegetation-labelled returns count as roof when NAIP is not green, or when the provider
-  labelled (nearly) the whole building vegetation (the 2017 Cook survey's Water Tower case);
+  labelled (nearly) the whole building vegetation, or when they stand more than ``MAX_TREE_M``
+  above ground (the 2017 Cook survey labels the Water Tower's 55 m shaft vegetation);
 * spikes (cranes, antennas, birds, stray returns) = small connected patches standing more than
   ``spike_m`` above their surroundings: removed unless the building is tagged as a tower/spire;
 * gaps are filled from the same building's measured columns (inferred=1); a building with no
@@ -46,6 +47,7 @@ EPT_RESOURCES = 'https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/bou
 TYPE_DEFAULT_H = {'house': 8, 'detached': 8, 'garage': 3, 'garages': 3, 'shed': 3, 'apartments': 12,
                   'residential': 9, 'commercial': 9, 'retail': 6, 'industrial': 9, 'church': 15}
 TALL_TAGS = ('tower', 'spire', 'steeple', 'minaret', 'chimney', 'mast', 'water_tower')
+MAX_TREE_M = 35.0     # 'vegetation' above this inside a footprint is structure (raise it among redwoods)
 ROOF_PALETTE = {**PALETTE,
                 'minecraft:gravel': (132, 127, 127), 'minecraft:moss_block': (89, 109, 45),
                 'minecraft:green_terracotta': (76, 83, 42), 'minecraft:cyan_terracotta': (87, 91, 91),
@@ -223,9 +225,11 @@ def tag_height(props):
             return None
     for k in ('height', 'building:height'):
         if props.get(k) is not None:
-            h = num(props[k])
+            text = str(props[k])
+            feet = 'ft' in text or "'" in text
+            h = num(text.replace("'", ' ').replace('ft', ' ').replace('m', ' '))
             if h:
-                return h * 0.3048 if 'ft' in str(props[k]) or "'" in str(props[k]) else h
+                return h * 0.3048 if feet else h
     for k in ('building:levels', 'levels'):
         if props.get(k) is not None and num(props[k]):
             return num(props[k]) * 3.3 + 1 + (num(props.get('roof:levels')) or 0) * 2.5
@@ -309,14 +313,21 @@ def columns(grid: TargetGrid, fp: Footprints, rasters: dict, naip=None, spike_m=
     if naip is not None:
         rgb, nir = naip['rgb'].astype(float), naip['nir'].astype(float)
         ndvi = (nir - rgb[..., 0]) / np.maximum(nir + rgb[..., 0], 1)
-    # Vegetation-labelled returns: masonry if not green (NAIP), or if the provider labelled
-    # nearly the whole building vegetation.
+    ground = rasters['ground'].astype(float)
+    gfill = ground.copy()
+    if np.isnan(gfill).all():
+        raise ValueError('No ground returns in the grid')
+    if np.isnan(gfill).any():
+        _, (gz, gx) = ndi.distance_transform_edt(np.isnan(gfill), return_indices=True)
+        gfill = gfill[gz, gx]
+    # Vegetation-labelled returns: masonry if not green (NAIP), if the provider labelled nearly
+    # the whole building vegetation, or if they stand higher than city trees grow.
     veg_only = ~np.isfinite(roof) & np.isfinite(bld) & (lab > 0)
     whole_veg = _group(lab[lab > 0], (~np.isfinite(roof[lab > 0]) & np.isfinite(bld[lab > 0])).astype(float), np.mean)
     mostly_veg = np.zeros(len(fp.records) + 1, bool)
     for k, v in whole_veg.items():
         mostly_veg[k] = v > 0.8
-    masonry = veg_only & (mostly_veg[lab] | ((ndvi < 0.15) if ndvi is not None else False))
+    masonry = veg_only & (mostly_veg[lab] | (bld - gfill > MAX_TREE_M) | ((ndvi < 0.15) if ndvi is not None else False))
     roof = np.where(masonry, bld, roof)
     roof = np.where(lab > 0, roof, np.nan)
     keep_tall = [i + 1 for i, r in enumerate(fp.records)
@@ -327,13 +338,6 @@ def columns(grid: TargetGrid, fp: Footprints, rasters: dict, naip=None, spike_m=
     roof, filled = fill_within(roof, lab)
     inferred = np.where(filled, 1, 0).astype(np.uint8)
 
-    ground = rasters['ground'].astype(float)
-    gfill = ground.copy()
-    if np.isnan(gfill).all():
-        raise ValueError('No ground returns in the grid')
-    if np.isnan(gfill).any():
-        _, (gz, gx) = ndi.distance_transform_edt(np.isnan(gfill), return_indices=True)
-        gfill = gfill[gz, gx]
     dist, (iz, ix) = ndi.distance_transform_edt(lab == 0, return_indices=True)
     ring = (lab == 0) & (dist >= 1) & (dist <= 4) & np.isfinite(ground)
     gb = _group(lab[iz, ix][ring], ground[ring], np.median)

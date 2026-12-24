@@ -50,6 +50,22 @@ class TargetGrid:
         return cls(crs, float(west), float(north), cells, cells, cell, y_offset)
 
     @classmethod
+    def in_frame(cls, frame, lat, lon, radius):
+        """Square grid around a WGS84 point whose cells are blocks of an EarthCraft-style frame.
+
+        ``frame``: dict with crs, west, north and vertical_offset_m. The grid keeps the frame's
+        CRS and Y rule and starts a whole number of blocks from its origin, so
+        block = (x + west - frame.west, y, z + frame.north - north) exactly."""
+        missing = [k for k in ('crs', 'west', 'north', 'vertical_offset_m') if k not in frame]
+        if missing:
+            raise ValueError(f'Frame lacks {missing}')
+        e, n = Transformer.from_crs(4326, frame['crs'], always_xy=True).transform(lon, lat)
+        size = int(np.ceil(2 * radius))
+        west = frame['west'] + np.floor(e - radius - frame['west'])
+        north = frame['north'] - np.floor(frame['north'] - n - radius)
+        return cls(frame['crs'], float(west), float(north), size, size, 1.0, float(frame['vertical_offset_m']))
+
+    @classmethod
     def from_json(cls, path_or_dict):
         d = path_or_dict if isinstance(path_or_dict, dict) else json.loads(open(path_or_dict).read())
         return cls(**d)

@@ -6,5 +6,7 @@ runs/
 *.laz
 *.npz
 !tests/data/*.npz
+!src/photoscan/data/*/*.npz
 .DS_Store
 ._*
+build/
