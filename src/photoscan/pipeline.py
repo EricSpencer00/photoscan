@@ -97,9 +97,27 @@ def transform_camera(cam: Camera, T: Similarity) -> Camera:
     return Camera(cam.K, R, T.s * cam.t - R @ T.t, cam.width, cam.height)
 
 
-def dense_observations(model_dir, photoset: PhotoSet, stride=4, log=print, max_images=None):
+class NeuralPredictor:
+    """Default per-photo predictions: Mask2Former classes and Depth Anything V2 relative depth.
+
+    Any object with these two methods can replace it (``predictor=``), e.g. other models or
+    the demo's rendered ground truth. ``name`` is the photo's file name."""
+
+    def segment(self, image, name):
+        """(HxW fuse.Cls, HxW confidence in [0, 1])."""
+        from . import neural
+        return neural.segment(image)
+
+    def relative_depth(self, image, name):
+        """HxW relative inverse depth: 1/depth = a*disp + b for some a, b per image."""
+        from . import neural
+        return neural.relative_depth(image)
+
+
+def dense_observations(model_dir, photoset: PhotoSet, stride=4, log=print, max_images=None, predictor=None):
     """Per registered image: segmentation + fitted monocular depth -> points in the SfM frame."""
     from . import neural
+    predictor = predictor or NeuralPredictor()
     cams, pts, cols, errs, obs = read_model(model_dir)
     by_file = {r.file: (i, r) for i, r in enumerate(photoset.records)}
     out, fits, cache = [], {}, {}
@@ -112,11 +130,11 @@ def dense_observations(model_dir, photoset: PhotoSet, stride=4, log=print, max_i
         img = Image.open(photoset.path(rec)).convert('RGB')
         if img.size != (cam.width, cam.height):
             img = img.resize((cam.width, cam.height))
-        cls, conf = neural.segment(img)
+        cls, conf = predictor.segment(img, name)
         if (cls == Cls.INTERIOR).mean() > 0.10:
             log(f'{name}: interior view ({(cls == Cls.INTERIOR).mean():.0%} interior pixels); skipped')
             continue
-        disp = neural.relative_depth(img)
+        disp = predictor.relative_depth(img, name)
         rgb = np.asarray(img)
         r = np.clip(xy[:, 1].astype(int), 0, cam.height - 1)
         c = np.clip(xy[:, 0].astype(int), 0, cam.width - 1)
@@ -206,7 +224,14 @@ def anchor_subject(cams, pts, sparse_cls, errs, ref_enz, photoset, grid, subject
         c, _ = cKDTree(r.transform(b[near])).query(sub)
     log(f'anchor (subject): scale {r.transform.s:.4f} (prior {s0:.3f} from {"geotags" if T0 is not None else "height"}), '
         f'search {rep}, symmetric {score:.2f} m; ICP accuracy med {np.median(a):.2f} m, coverage med {np.median(c):.2f} m')
-    return r.transform, {'method': 'object-centric: axes convergence + symmetric chamfer search vs subject LiDAR + ICP',
+    turn = None
+    if T0 is not None:      # a nearly square building fits a quarter-turn off almost as well; geotags tell them apart
+        d = r.transform.R @ T0.R.T
+        turn = float(abs(np.degrees(np.arctan2(d[1, 0] - d[0, 1], d[0, 0] + d[1, 1]))))
+        if turn > 45:
+            log(f'WARNING: anchor heading differs from the geotags by {turn:.0f} degrees; check it before use')
+    return r.transform, {'heading_vs_geotags_deg': turn,
+                         'method': 'object-centric: axes convergence + symmetric chamfer search vs subject LiDAR + ICP',
                          'subject_enu': list(map(float, subject_enu)), 'subject_radius_m': radius,
                          'subject_lidar_points': len(sub), 'scale_prior': s0, 'scale_from_height': float(s_height),
                          'gps_cameras_inliers': n_gps, 'search': rep, 'search_symmetric_m': score,
@@ -268,7 +293,7 @@ def anchor(cams, pts, sparse_cls, errs, ref_enz, photoset, grid, log=print, use_
     return r.transform, report
 
 
-def cached_dense(model_dir, photoset, stride=4, log=print, max_images=None, cache=None):
+def cached_dense(model_dir, photoset, stride=4, log=print, max_images=None, cache=None, predictor=None):
     """dense_observations, memoised to ``cache`` (.npz) because inference dominates runtime."""
     if cache is not None and Path(cache).exists():
         cams, pts, cols, errs, _ = read_model(model_dir)
@@ -278,7 +303,7 @@ def cached_dense(model_dir, photoset, stride=4, log=print, max_images=None, cach
         depths = dict(zip(d['depth_names'], d['depths']))
         log(f'loaded dense cache {cache}')
         return cams, pts, cols, errs, d['sparse_cls'], obs, fits, depths
-    res = dense_observations(model_dir, photoset, stride, log, max_images)
+    res = dense_observations(model_dir, photoset, stride, log, max_images, predictor)
     if cache is not None:
         cams, pts, cols, errs, scls, obs, fits, depths = res
         names = list(depths)
@@ -290,8 +315,9 @@ def cached_dense(model_dir, photoset, stride=4, log=print, max_images=None, cach
 
 def reconstruct(model_dir, photoset: PhotoSet, grid: TargetGrid, ref_enz, ref_ground=None, stride=4,
                 use_lidar=True, log=print, max_images=None, cache=None, subject=None, subject_radius=15.0,
-                subject_points=None):
-    cams, pts, cols, errs, scls, obs, fits, depths = cached_dense(model_dir, photoset, stride, log, max_images, cache)
+                subject_points=None, predictor=None):
+    cams, pts, cols, errs, scls, obs, fits, depths = cached_dense(model_dir, photoset, stride, log, max_images, cache,
+                                                                  predictor)
     geom = np.isin(obs.cls, GEOM_CLASSES)
     if subject is not None:
         T, areport = anchor_subject({k: cams[k] for k in fits} or cams, pts, scls, errs, ref_enz, photoset, grid,
@@ -301,12 +327,13 @@ def reconstruct(model_dir, photoset: PhotoSet, grid: TargetGrid, ref_enz, ref_gr
                             use_lidar, dense=obs.enz[geom], ground=ref_ground)
     world = Observations(T(obs.enz), obs.rgb, obs.cls, obs.conf, obs.photo, obs.grey)
     if ref_ground is not None:
-        # Points well below the reference ground are depth blow-outs (sky/reflections).
+        # Points well below the reference ground are depth blow-outs (sky/reflections), and the
+        # ground itself is the DEM's job: fused paving would export as a layer of false building.
         cells = grid.to_cells(world.enz)
         ok = grid.inside(cells)
         g = np.full(len(cells), np.nan)
         g[ok] = ref_ground[cells[ok, 2], cells[ok, 0]]
-        bad = np.isfinite(g) & (world.enz[:, 2] < g - 1.0)
+        bad = (np.isfinite(g) & (world.enz[:, 2] < g - 1.0)) | (world.cls == Cls.GROUND)
         world = Observations(*(getattr(world, f)[~bad] for f in ('enz', 'rgb', 'cls', 'conf', 'photo', 'grey')))
     vox = fuse(world, grid)
     names = [n for n in fits if n in depths]

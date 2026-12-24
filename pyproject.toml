@@ -13,7 +13,7 @@ dependencies = ["numpy", "scipy", "pyproj", "shapely", "laspy[lazrs]", "requests
 [project.optional-dependencies]
 neural = ["torch", "transformers", "kornia"]
 sfm = ["pycolmap>=3.10", "opencv-python-headless"]
-dev = ["pytest", "matplotlib"]
+dev = ["pytest", "pytest-xdist", "matplotlib"]
 
 [project.scripts]
 photoscan = "photoscan.cli:main"
@@ -21,5 +21,9 @@ photoscan = "photoscan.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+photoscan = ["data/*/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["xdist_group: tests that share one pytest-xdist worker (--dist loadgroup)"]

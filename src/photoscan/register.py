@@ -28,6 +28,13 @@ class Similarity:
     def to_dict(self):
         return {'scale': float(self.s), 'R': self.R.tolist(), 't': self.t.tolist()}
 
+    def inverse(self) -> 'Similarity':
+        return Similarity(1 / self.s, self.R.T, -self.R.T @ self.t / self.s)
+
+    @classmethod
+    def from_dict(cls, d) -> 'Similarity':
+        return cls(d['scale'], np.asarray(d['R'], float), np.asarray(d['t'], float))
+
     @classmethod
     def identity(cls):
         return cls(1.0, np.eye(3), np.zeros(3))
@@ -269,36 +276,59 @@ def axes_convergence(cameras):
 
 
 def subject_register(src, dst, up, centre_src, ground_z, scale0, scales=None, yaw_step=5.0, cap=3.0,
-                     keep=0.7, seed=0):
+                     keep=0.7, seed=0, starts=8):
     """Register photo points of ONE building to that building's LiDAR (object-centric anchoring).
 
     ``src``: SfM points of the subject (unscaled frame); ``dst``: subject LiDAR points (metric);
     ``up``: SfM up vector; ``centre_src``: subject centre in SfM frame (axes convergence);
     ``ground_z``: LiDAR ground elevation at the subject; ``scale0``: rough scale (geotags or height).
     Score is the *symmetric* truncated chamfer, so shrinking or inflating the photo cloud is
-    penalised by the reverse term. Returns (Similarity, score_m, report)."""
+    penalised by the reverse term. A coarse grid can rank a quarter-turn of a nearly square
+    building above the true yaw, so every yaw is seated with a short ICP and the best ``starts``
+    are refined and scored again. Returns (Similarity, score_m, report)."""
     Rup = align_up(up)
     lev = (src - centre_src) @ Rup.T
-    lev = lev[np.linalg.norm(lev[:, :2], axis=1) <= np.quantile(np.linalg.norm(lev[:, :2], axis=1), keep)]
+    near = np.linalg.norm(lev[:, :2], axis=1)
+    near = near <= np.quantile(near, keep)
+    lev = lev[near]
     dst_c = np.r_[np.median(dst[:, :2], axis=0), ground_z]
     tree = cKDTree(dst)
     rng = np.random.default_rng(seed)
     dsub = dst[rng.choice(len(dst), min(4000, len(dst)), replace=False)]
     scales = scales if scales is not None else scale0 * np.geomspace(0.5, 2.0, 25)
-    best = (np.inf, None, None)
-    for s in scales:
-        for yaw in np.deg2rad(np.arange(0, 360, yaw_step)):
-            R = rot_z(yaw)
+
+    def score(q):
+        a, _ = tree.query(q, distance_upper_bound=cap, workers=-1)
+        c, _ = cKDTree(q).query(dsub, distance_upper_bound=cap, workers=-1)
+        return float((np.minimum(a, cap).mean() + np.minimum(c, cap).mean()) / 2)
+
+    # The grid seats each pose by medians and the lowest photo points, which is metres off when
+    # photos miss the foot of the walls. Ranking those poses directly can put a quarter-turn of a
+    # nearly square building first, so a short ICP seats every yaw before they are compared.
+    gate = lambda it: max(0.5, 2.0 * 0.9 ** it)
+    src = src[near]
+    few = src[rng.choice(len(src), min(1500, len(src)), replace=False)]
+    seated = []
+    for yaw in np.deg2rad(np.arange(0, 360, yaw_step)):
+        R = rot_z(yaw)
+        row = []
+        for s in scales:
             p = s * lev @ R.T
             t = dst_c - np.r_[np.median(p[:, :2], axis=0), np.percentile(p[:, 2], 2)]
-            q = p + t
-            a, _ = tree.query(q, distance_upper_bound=cap, workers=-1)
-            c, _ = cKDTree(q).query(dsub, distance_upper_bound=cap, workers=-1)
-            score = (np.minimum(a, cap).mean() + np.minimum(c, cap).mean()) / 2
-            if score < best[0]:
-                T = Similarity(s, R @ Rup, t - s * R @ Rup @ centre_src)
-                best = (score, T, {'scale': float(s), 'yaw_deg': float(np.degrees(yaw))})
-    return best[1], float(best[0]), best[2]
+            row.append((score(p + t), s, t))
+        _, s, t = min(row, key=lambda c: c[0])
+        T = Similarity(s, R @ Rup, t - s * R @ Rup @ centre_src)
+        for cand in (T, scale_icp(few, dst, T, iters=20, max_dist=lambda it: max(1.0, 4.0 * 0.85 ** it),
+                                  scale_bounds=(0.9, 1.1)).transform):
+            seated.append((score(cand(src)), len(seated), cand))
+    seated.sort(key=lambda c: c[:2])
+    best = seated[0]
+    for _, k, T in seated[:starts]:
+        cand = scale_icp(src, dst, T, max_dist=gate, scale_bounds=(0.9, 1.1)).transform
+        best = min(best, (score(cand(src)), k, cand), key=lambda c: c[:2])
+    level = best[2].R @ Rup.T
+    return best[2], best[0], {'scale': float(best[2].s), 'starts': starts,
+                              'yaw_deg': float(np.degrees(np.arctan2(level[1, 0], level[0, 0])) % 360)}
 
 
 def facing_coverage(cams_world, faces, normals, photo_pts, cap=3.0, max_range=150.0, min_cos=0.3):

@@ -1,0 +1,233 @@
+{
+ "source": "https://usgs-lidar-public.s3.amazonaws.com/USGS_LPC_IL_4County_Cook_2017_LAS_2019",
+ "grid": {
+  "crs": "PROJCRS[\"unknown\",BASEGEOGCRS[\"unknown\",DATUM[\"Unknown based on WGS 84 ellipsoid\",ELLIPSOID[\"WGS 84\",6378137,298.257223563,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",7030]]],PRIMEM[\"Greenwich\",0,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8901]]],CONVERSION[\"unknown\",METHOD[\"Transverse Mercator\",ID[\"EPSG\",9807]],PARAMETER[\"Latitude of natural origin\",41.8972,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8801]],PARAMETER[\"Longitude of natural origin\",-87.62443,ANGLEUNIT[\"degree\",0.0174532925199433],ID[\"EPSG\",8802]],PARAMETER[\"Scale factor at natural origin\",1,SCALEUNIT[\"unity\",1],ID[\"EPSG\",8805]],PARAMETER[\"False easting\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8806]],PARAMETER[\"False northing\",0,LENGTHUNIT[\"metre\",1],ID[\"EPSG\",8807]]],CS[Cartesian,2],AXIS[\"(E)\",east,ORDER[1],LENGTHUNIT[\"metre\",1,ID[\"EPSG\",9001]]],AXIS[\"(N)\",north,ORDER[2],LENGTHUNIT[\"metre\",1,ID[\"EPSG\",9001]]]]",
+  "west": -32.0,
+  "north": 32.0,
+  "width": 64,
+  "depth": 64,
+  "cell": 1.0,
+  "y_offset": -116.0,
+  "y_round": "floor"
+ },
+ "classes": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  9,
+  10,
+  11,
+  13,
+  14,
+  15,
+  17,
+  19,
+  20
+ ],
+ "points": 215110,
+ "admit_hook": false,
+ "bytes_downloaded": 0,
+ "nodes": [
+  {
+   "key": "0-0-0-0",
+   "sha256": "7ef36553efa60fdb07f1fc3c821a344be663c51865fb5cda3908feb2787e8440",
+   "points": 24812
+  },
+  {
+   "key": "1-1-1-0",
+   "sha256": "132a7aa3c67901da7513de28f569bf26058c4c3a7203a5a3b17afbc3a672cb71",
+   "points": 7804
+  },
+  {
+   "key": "1-1-1-1",
+   "sha256": "0235a7f914ce708004dff05665a9b597b2b23fc79bbe17895e0ba422fce4ff63",
+   "points": 37
+  },
+  {
+   "key": "10-774-653-510",
+   "sha256": "9e64ec5000222a3dd3cdd34da67db19f362a420808e97dc44abde7088bdd70c0",
+   "points": 114927
+  },
+  {
+   "key": "10-774-653-511",
+   "sha256": "331c6a3dad25cfb193109d5c35f332560e0526ff92e13226f90c59379f0392c6",
+   "points": 58160
+  },
+  {
+   "key": "10-774-653-512",
+   "sha256": "2e987e1bafacd3c2533334b8ce8fa238ac551166c66b1c245fa48af81be3ab0f",
+   "points": 51367
+  },
+  {
+   "key": "10-774-654-510",
+   "sha256": "e0cf6f454261c34dbce23694998fb28c76aa624dfb050e6687d2fdc616df81f2",
+   "points": 83932
+  },
+  {
+   "key": "10-774-654-511",
+   "sha256": "abb6f9a09451c3b69389495a99af6fe146bfdd137947e33dce2db5ea8fd9603e",
+   "points": 67253
+  },
+  {
+   "key": "10-775-653-510",
+   "sha256": "e8ac5edaa6748ad910a7816ec5fbdc018e6946af72e5082c38d141113272a50e",
+   "points": 55640
+  },
+  {
+   "key": "10-775-654-510",
+   "sha256": "6d74e3a9ab3a5163b1ccf146664cac3b2e19e8ba7fbe8b8f029ae91a8aba765f",
+   "points": 79643
+  },
+  {
+   "key": "11-1549-1307-1020",
+   "sha256": "d9fbcac0ff2ca86826084cefd4fb5ca1f632e54df9a43e1a05c081ee77fd96b3",
+   "points": 28341
+  },
+  {
+   "key": "11-1549-1307-1021",
+   "sha256": "4004f669e554ad3c2997b43ed2138aa02255cfb66d95e40ba7d2f1c563965391",
+   "points": 32101
+  },
+  {
+   "key": "11-1549-1307-1022",
+   "sha256": "441ae33a804112e614e4dfc4bebb7994387a3cdc06fb14ea5831eeff076092b7",
+   "points": 22186
+  },
+  {
+   "key": "11-1549-1307-1023",
+   "sha256": "48a5f774bfb53d893f614adb1a2fabcde75fedbfee39c2eef9fb5c0dbf21d0d6",
+   "points": 22946
+  },
+  {
+   "key": "11-1549-1307-1024",
+   "sha256": "d41ce0d68fb36ffac6b033158dabdf245c5bc496e0336f0b619e760e36faf7d3",
+   "points": 29163
+  },
+  {
+   "key": "11-1549-1307-1025",
+   "sha256": "dab3d9f3d8b1b6a2e3ff094266de73ada4e5f3d0a38bf8bf12f6731682517705",
+   "points": 29269
+  },
+  {
+   "key": "11-1549-1308-1020",
+   "sha256": "75109ea2a84c33b7fe96d47626a3693c138d0ad6d5162181906fa580a998201a",
+   "points": 30123
+  },
+  {
+   "key": "11-1549-1308-1021",
+   "sha256": "6efff8789e0982b3b3269b26bb5cde673dba469389b1cf26a480deda36fdd51c",
+   "points": 22201
+  },
+  {
+   "key": "11-1550-1307-1020",
+   "sha256": "bab5efe8468aa0cd9f86f3ffd3ecb939fd2a1aa47b0f01815f289dad10fb65de",
+   "points": 77523
+  },
+  {
+   "key": "11-1550-1308-1020",
+   "sha256": "2777b1b03bd540b623d9658b45363fe4a8bca9d64385f2a346e94f90f97551a5",
+   "points": 64779
+  },
+  {
+   "key": "11-1551-1307-1020",
+   "sha256": "c90b8d2a46aa593a4402e10fc81534236704abcbeef66bd630b2c1fa52bc132e",
+   "points": 20793
+  },
+  {
+   "key": "11-1551-1308-1020",
+   "sha256": "e58a7fc9440947e904ab23ffad424d9258b496384c5cc2cfc1babeef43eeeecb",
+   "points": 18061
+  },
+  {
+   "key": "2-3-2-1",
+   "sha256": "dd185bb512427daf8baf55bfe71d9cebc78acc398cbdbd8597f4b898d5a1b255",
+   "points": 1844
+  },
+  {
+   "key": "2-3-2-2",
+   "sha256": "e50c32b00b03d78f56851dc6716ee919fb14c2fefd18d2976accf45c9ed014e6",
+   "points": 63
+  },
+  {
+   "key": "3-6-5-3",
+   "sha256": "d0b9c4dbab033cb98ff61ce7a944637a7ba496ac831236e20aedb49beed8658a",
+   "points": 1888
+  },
+  {
+   "key": "3-6-5-4",
+   "sha256": "bbaf50ab498968b4bf89e229b4dbaa6109ab4d063dcba5341eba9890a1760e03",
+   "points": 57
+  },
+  {
+   "key": "4-12-10-7",
+   "sha256": "df707888e52f4c1aeb96667f7da0768227d7d72fa16e92ba3dc6ae87a184ddf0",
+   "points": 7768
+  },
+  {
+   "key": "4-12-10-8",
+   "sha256": "2fe372500516ab77fdead011792743597622b91ae4cf104777be0f57df198060",
+   "points": 128
+  },
+  {
+   "key": "5-24-20-15",
+   "sha256": "8c2eda6494a57888b306d17165705fc45a2e9c958bf3771b8f8fc6df0f3cd1bc",
+   "points": 22892
+  },
+  {
+   "key": "5-24-20-16",
+   "sha256": "fa3f6cbfa54dc12a88cacdcffe07020bf72c0e82b5ab382693a9677f38dcc500",
+   "points": 47483
+  },
+  {
+   "key": "6-48-40-31",
+   "sha256": "ccc46a57807622d6ff86ce4c1072c819804bccd3cee45eb0161c52bee5a43d68",
+   "points": 50647
+  },
+  {
+   "key": "6-48-40-32",
+   "sha256": "17f29d9c6bfb20766ee53b889e0a8c781ce585a7970bd567b4c346f53baa09ff",
+   "points": 936
+  },
+  {
+   "key": "7-96-81-63",
+   "sha256": "f85d9b3d0db23946ee2e2c03887608a030f60ff2025d48dd2c210c2d6cd3fa15",
+   "points": 53234
+  },
+  {
+   "key": "7-96-81-64",
+   "sha256": "49760a212e64fede714db4973b51a634f2bfc20fadeea057c655c7ac2c8696f0",
+   "points": 19584
+  },
+  {
+   "key": "8-193-163-127",
+   "sha256": "76144e5ae9ea23fdc04cd25a541eff7d1c69cd0578553c58e94d17d564c905a2",
+   "points": 64402
+  },
+  {
+   "key": "8-193-163-128",
+   "sha256": "e1bc35629abdbfab4021af2eced85ce7516d30cd897e38096b799c7ddf1c461c",
+   "points": 35696
+  },
+  {
+   "key": "9-387-326-255",
+   "sha256": "287dea7a8a41ffd4167a1cf5ce953bef42a1299519a05abe4dceee2e1690021e",
+   "points": 71644
+  },
+  {
+   "key": "9-387-326-256",
+   "sha256": "5031728b9d442b94e9914dd70d5f72154706623895a7e3450f1c37c726cffc67",
+   "points": 5408
+  },
+  {
+   "key": "9-387-327-255",
+   "sha256": "10807d3ba537afc9dc234e8239051520d118d7a6d76870800a7c89144b57beb5",
+   "points": 60102
+  }
+ ],
+ "downsampling": false,
+ "vertical": "EPT Z as published (NAVD88 metres for this project)",
+ "bundled": "Coordinates rounded to 1 cm and reordered; no point removed."
+}
